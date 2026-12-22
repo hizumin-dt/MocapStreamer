@@ -560,56 +560,26 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
         var seenSides = Set<String>()
 
         for (index, obs) in observations.enumerated() {
-            guard let wrist = try? obs.recognizedPoint(.wrist), wrist.confidence >= 0.25 else {
+            // Position-only fast path: skip chirality, pinch, and fingertip openness queries.
+            let wrist = try? obs.recognizedPoint(.wrist)
+            let middleMCP = try? obs.recognizedPoint(.middleMCP)
+
+            let validWrist = (wrist != nil && wrist!.confidence >= 0.15) ? wrist : nil
+            let validPalm = (middleMCP != nil && middleMCP!.confidence >= 0.15) ? middleMCP : nil
+
+            guard let primaryPoint = validPalm ?? validWrist else {
                 continue
             }
+            let baseWrist = validWrist ?? primaryPoint
 
-            let middleMCP = try? obs.recognizedPoint(.middleMCP)
-            let palmPoint = (middleMCP != nil && middleMCP!.confidence >= 0.25) ? middleMCP! : wrist
+            // Inverted X and Y axes per user orientation feedback
+            let palmX = mirrorX ? Double(primaryPoint.location.x) : (1.0 - Double(primaryPoint.location.x))
+            let palmY = Double(primaryPoint.location.y)
+            let wristX = mirrorX ? Double(baseWrist.location.x) : (1.0 - Double(baseWrist.location.x))
+            let wristY = Double(baseWrist.location.y)
 
-            let palmX = mirrorX ? (1.0 - Double(palmPoint.location.x)) : Double(palmPoint.location.x)
-            let palmY = 1.0 - Double(palmPoint.location.y)
-            let wristX = mirrorX ? (1.0 - Double(wrist.location.x)) : Double(wrist.location.x)
-            let wristY = 1.0 - Double(wrist.location.y)
-
-            let handScale = max(0.03, distance(wrist.location, palmPoint.location))
-
-            // Pinch metric: 1.0 when thumbTip and indexTip touch, 0.0 when open
-            var pinchValue = 0.0
-            if let thumbTip = try? obs.recognizedPoint(.thumbTip),
-               let indexTip = try? obs.recognizedPoint(.indexTip),
-               thumbTip.confidence >= 0.25, indexTip.confidence >= 0.25 {
-                let pinchRatio = distance(thumbTip.location, indexTip.location) / handScale
-                pinchValue = clamp01(1.0 - (pinchRatio - 0.22) / 0.90)
-            }
-
-            // Openness metric: 1.0 = open palm, 0.0 = closed fist
-            var tipSum = 0.0
-            var tipCount = 0
-            let tipJoints: [VNHumanHandPoseObservation.JointName] = [.indexTip, .middleTip, .ringTip, .littleTip]
-            for joint in tipJoints {
-                if let pt = try? obs.recognizedPoint(joint), pt.confidence >= 0.25 {
-                    tipSum += distance(pt.location, wrist.location) / handScale
-                    tipCount += 1
-                }
-            }
-            let opennessValue: Double
-            if tipCount > 0 {
-                let avgRatio = tipSum / Double(tipCount)
-                opennessValue = clamp01((avgRatio - 1.05) / 1.10)
-            } else {
-                opennessValue = 0.5
-            }
-
-            var sideLabel: String
-            switch obs.chirality {
-            case .left:    sideLabel = "left"
-            case .right:   sideLabel = "right"
-            default:       sideLabel = "unknown_\(index)"
-            }
-            if seenSides.contains(sideLabel) {
-                sideLabel = "\(sideLabel)_\(index)"
-            }
+            let handScale = max(0.03, distance(baseWrist.location, primaryPoint.location))
+            let sideLabel = "hand_\(index)"
             seenSides.insert(sideLabel)
 
             let rawHand = HandPayload(
@@ -619,9 +589,9 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
                 wristX: clamp01(wristX),
                 wristY: clamp01(wristY),
                 size: clamp01(handScale),
-                pinch: pinchValue,
-                openness: opennessValue,
-                conf: clamp01(Double(min(wrist.confidence, palmPoint.confidence)))
+                pinch: 0.0,
+                openness: 0.0,
+                conf: clamp01(Double(primaryPoint.confidence))
             )
 
             if enableSmoothing {
@@ -639,7 +609,7 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
             handFilters = handFilters.filter { seenSides.contains($0.key) }
         }
 
-        parsed.sort { $0.side < $1.side }
+        parsed.sort { $0.x < $1.x }
         latestHands = parsed
     }
 
