@@ -228,7 +228,7 @@ struct ContentView: View {
                     Spacer()
                     Text("\(tracker.telemetry.hands.count)/\(tracker.config.maxHands)")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(tracker.telemetry.hands.isEmpty ? .secondary : .green)
+                        .foregroundStyle(tracker.telemetry.hands.isEmpty ? Color.gray : Color.green)
                 }
                 if let primary = tracker.telemetry.hands.first {
                     Text(String(
