@@ -416,37 +416,45 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
         let effectivePreset = resolveEffectivePreset(requested: config.preset, thermal: thermalState, autoThrottle: config.autoThermalThrottle)
 
         // Decide which Vision requests run on this frame to optimize Neural Engine load
-        let runHand: Bool
+        let useGreenLED = (config.handMode == .greenLED)
+        let runVisionHand: Bool
         let runFace: Bool
         switch effectivePreset {
         case .full60Hz:
-            runHand = true
+            runVisionHand = !useGreenLED
             runFace = true
         case .balanced:
             // Interleaved: Hand on even frames (30Hz), Face on odd frames (30Hz)
-            // -> Only 1 Vision model runs per 16.6ms frame!
-            runHand = (frameCounter % 2 == 0)
+            // In greenLED mode, LED runs every frame at 60Hz (<0.2ms) while face runs at 30Hz.
+            runVisionHand = !useGreenLED && (frameCounter % 2 == 0)
             runFace = (frameCounter % 2 == 1)
         case .ultraLight:
-            // Decimated: Hand at 20Hz, Face at 15Hz
-            runHand = (frameCounter % 3 == 0)
+            runVisionHand = !useGreenLED && (frameCounter % 3 == 0)
             runFace = (frameCounter % 4 == 1)
         }
 
         let mirrorX = config.useFrontCamera && config.mirrorFrontCamera
         let requestsToRun: [VNRequest]?
-        if runFace && runHand {
+        if runFace && runVisionHand {
             requestsToRun = bothRequests
         } else if runFace {
             requestsToRun = faceOnlyRequests
-        } else if runHand {
+        } else if runVisionHand {
             requestsToRun = handOnlyRequests
         } else {
             requestsToRun = nil
         }
 
+        let t0 = CFAbsoluteTimeGetCurrent()
+        var didWork = false
+
+        if useGreenLED {
+            processGreenLED(pixelBuffer: pixelBuffer, timestamp: nowMono, mirrorX: mirrorX, config: config)
+            didWork = true
+        }
+
         if let requests = requestsToRun {
-            let t0 = CFAbsoluteTimeGetCurrent()
+            didWork = true
             let handler = VNImageRequestHandler(
                 cvPixelBuffer: pixelBuffer,
                 orientation: .up,
@@ -457,21 +465,24 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
             } catch {
                 // Skip failed frame cleanly without stalling stream
             }
-            let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-            smoothedInferenceMs = smoothedInferenceMs == 0
-                ? elapsedMs
-                : (smoothedInferenceMs * 0.85 + elapsedMs * 0.15)
 
             if runFace {
                 processFaceResults(timestamp: nowMono, mirrorX: mirrorX, config: config)
             }
-            if runHand {
+            if runVisionHand {
                 processHandResults(timestamp: nowMono, mirrorX: mirrorX, config: config)
             }
         }
 
-        // Emit UDP packet only when Vision produced fresh data (default), or at fixed 60Hz if enabled
-        if config.emitEveryCameraFrame || requestsToRun != nil {
+        if didWork {
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            smoothedInferenceMs = smoothedInferenceMs == 0
+                ? elapsedMs
+                : (smoothedInferenceMs * 0.85 + elapsedMs * 0.15)
+        }
+
+        // Emit UDP packet only when tracking produced fresh data (default), or at fixed 60Hz if enabled
+        if config.emitEveryCameraFrame || didWork {
             packetSeq &+= 1
             let packet = MotionPacket(
                 v: 1,
@@ -556,6 +567,162 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
 
         latestRawFace = raw
         latestFilteredFace = config.enableSmoothing ? faceFilter.filter(raw, timestamp: timestamp) : raw
+    }
+
+    /// Ultra-fast two-pass green LED detector running directly on native NV12 YCbCr planes (<0.2ms/frame).
+    /// Avoids RGB conversion and Vision AI overhead entirely while rejecting distant green reflections.
+    private func processGreenLED(
+        pixelBuffer: CVPixelBuffer,
+        timestamp: Double,
+        mirrorX: Bool,
+        config: TrackerConfig
+    ) {
+        guard CVPixelBufferGetPlaneCount(pixelBuffer) >= 2 else {
+            latestHands = []
+            return
+        }
+        guard CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else {
+            return
+        }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        guard let yBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0),
+              let uvBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1) else {
+            latestHands = []
+            return
+        }
+
+        let yWidth = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let yHeight = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+        let yStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+
+        let uvWidth = CVPixelBufferGetWidthOfPlane(pixelBuffer, 1)
+        let uvHeight = CVPixelBufferGetHeightOfPlane(pixelBuffer, 1)
+        let uvStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1)
+
+        guard uvWidth > 0, uvHeight > 0, yWidth > 0, yHeight > 0 else {
+            latestHands = []
+            return
+        }
+
+        let yPtr = yBase.assumingMemoryBound(to: UInt8.self)
+        let uvPtr = uvBase.assumingMemoryBound(to: UInt8.self)
+
+        let minLuma = Int(max(0, min(255, config.ledMinBrightness)))
+        let minGreen = Int(max(8, min(200, config.ledGreenThreshold)))
+
+        // Pass 1: Coarse scan (step 2 on half-res chroma plane = 1/16 of full image) to find peak green LED
+        var bestScore = 0
+        var bestUX = -1
+        var bestUY = -1
+        let step = 2
+
+        var uy = 0
+        while uy < uvHeight {
+            let yRow = yPtr.advanced(by: min(yHeight - 1, uy * 2) * yStride)
+            let uvRow = uvPtr.advanced(by: uy * uvStride)
+            var ux = 0
+            while ux < uvWidth {
+                let cb = Int(uvRow[ux * 2])
+                let cr = Int(uvRow[ux * 2 + 1])
+                if cb < 128 && cr < 128 {
+                    let greenScore = (128 - cb) + (128 - cr)
+                    if greenScore >= minGreen {
+                        let yVal = Int(yRow[min(yWidth - 1, ux * 2)])
+                        if yVal >= minLuma {
+                            let score = greenScore * (yVal + 32)
+                            if score > bestScore {
+                                bestScore = score
+                                bestUX = ux
+                                bestUY = uy
+                            }
+                        }
+                    }
+                }
+                ux += step
+            }
+            uy += step
+        }
+
+        guard bestUX >= 0 && bestUY >= 0 else {
+            latestHands = []
+            return
+        }
+
+        // Pass 2: Local centroid refinement around the peak so stray green reflections never pull the cursor
+        let radius = max(10, min(uvWidth, uvHeight) / 6)
+        let minX = max(0, bestUX - radius)
+        let maxX = min(uvWidth - 1, bestUX + radius)
+        let minY = max(0, bestUY - radius)
+        let maxY = min(uvHeight - 1, bestUY + radius)
+
+        var sumX = 0.0
+        var sumY = 0.0
+        var sumW = 0.0
+        var matchCount = 0
+
+        for cy in minY...maxY {
+            let yRow = yPtr.advanced(by: min(yHeight - 1, cy * 2) * yStride)
+            let uvRow = uvPtr.advanced(by: cy * uvStride)
+            for cx in minX...maxX {
+                let cb = Int(uvRow[cx * 2])
+                let cr = Int(uvRow[cx * 2 + 1])
+                if cb < 128 && cr < 128 {
+                    let greenScore = (128 - cb) + (128 - cr)
+                    if greenScore >= minGreen {
+                        let yVal = Int(yRow[min(yWidth - 1, cx * 2)])
+                        if yVal >= minLuma {
+                            let w = Double(greenScore * (yVal - minLuma + 16))
+                            sumX += Double(cx) * w
+                            sumY += Double(cy) * w
+                            sumW += w
+                            matchCount += 1
+                        }
+                    }
+                }
+            }
+        }
+
+        guard matchCount >= 2, sumW > 0 else {
+            latestHands = []
+            return
+        }
+
+        // Normalized top-left coordinates: (0,0) = top-left, (1,1) = bottom-right
+        var normX = (sumX / sumW) / Double(uvWidth)
+        var normY = (sumY / sumW) / Double(uvHeight)
+
+        if mirrorX { normX = 1.0 - normX }
+        if config.swapHandXY { swap(&normX, &normY) }
+        if config.invertHandX { normX = 1.0 - normX }
+        if config.invertHandY { normY = 1.0 - normY }
+
+        // Approximate blob diameter relative to frame (proportional to Z proximity)
+        let areaFraction = Double(matchCount) / Double(uvWidth * uvHeight)
+        let blobSize = clamp01((areaFraction.squareRoot()) * 4.5)
+        let conf = clamp01(Double(matchCount) / 25.0)
+
+        let sideLabel = "led_green"
+        let rawHand = HandPayload(
+            side: sideLabel,
+            x: clamp01(normX),
+            y: clamp01(normY),
+            wristX: clamp01(normX),
+            wristY: clamp01(normY),
+            size: blobSize,
+            pinch: 0.0,
+            openness: 0.0,
+            conf: conf
+        )
+
+        if config.enableSmoothing {
+            var bank = handFilters[sideLabel] ?? HandFilterBank()
+            let filtered = bank.filter(rawHand, timestamp: timestamp)
+            handFilters = [sideLabel: bank]
+            latestHands = [filtered]
+        } else {
+            latestHands = [rawHand]
+        }
     }
 
     private func processHandResults(timestamp: Double, mirrorX: Bool, config: TrackerConfig) {

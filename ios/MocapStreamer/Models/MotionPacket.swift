@@ -108,15 +108,35 @@ struct TrackingTelemetry: Sendable {
     var hands: [HandPayload] = []
 }
 
+/// Hand tracking backend: ultra-fast YCbCr green LED detector vs. Vision AI hand pose.
+enum HandTrackingMode: String, CaseIterable, Identifiable, Codable {
+    case greenLED = "green_led"
+    case vision = "vision"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .greenLED: return "緑LED（超軽量60Hz）"
+        case .vision:   return "AI手検出（素手用）"
+        }
+    }
+}
+
 /// Configuration shared between UI and the 60Hz capture pipeline.
 struct TrackerConfig: Sendable, Equatable, Codable {
     var preset: PerformancePreset = .balanced
+    var handMode: HandTrackingMode = .greenLED
     var maxHands: Int = 2
     var useFrontCamera: Bool = true
     var mirrorFrontCamera: Bool = true
     var enableSmoothing: Bool = true
     var autoThermalThrottle: Bool = true
     var emitEveryCameraFrame: Bool = false
+
+    // Green LED detector tuning (YCbCr full-range thresholds)
+    var ledGreenThreshold: Double = 42.0   // min (128 - Cb) + (128 - Cr)
+    var ledMinBrightness: Double = 110.0   // min Y luminance (0...255)
 
     // User-adjustable axis controls
     var invertHandX: Bool = false
@@ -139,7 +159,7 @@ struct TrackerConfig: Sendable, Equatable, Codable {
         invertFaceY = false
     }
 
-    private static let storageKey = "MocapStreamer.TrackerConfig.v1"
+    private static let storageKey = "MocapStreamer.TrackerConfig.v2"
 
     static func load() -> TrackerConfig {
         guard let data = UserDefaults.standard.data(forKey: storageKey),

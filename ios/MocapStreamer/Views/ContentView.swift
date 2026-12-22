@@ -219,29 +219,42 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
 
-            // Hands card
+            // Hands / LED card
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text("HANDS")
+                    Text(tracker.config.handMode == .greenLED ? "LED" : "HANDS")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(tracker.config.handMode == .greenLED ? Color.green : Color.orange)
                     Spacer()
-                    Text("\(tracker.telemetry.hands.count)/\(tracker.config.maxHands)")
+                    Text(tracker.config.handMode == .greenLED
+                         ? (tracker.telemetry.hands.isEmpty ? "未検出" : "ロック")
+                         : "\(tracker.telemetry.hands.count)/\(tracker.config.maxHands)")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(tracker.telemetry.hands.isEmpty ? Color.gray : Color.green)
                 }
                 if let primary = tracker.telemetry.hands.first {
-                    Text(String(
-                        format: "%@ (%.2f,%.2f) P:%.0f%%",
-                        primary.side.prefix(1).uppercased(),
-                        primary.x,
-                        primary.y,
-                        primary.pinch * 100
-                    ))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white)
+                    if tracker.config.handMode == .greenLED {
+                        Text(String(
+                            format: "X:%.2f Y:%.2f Z:%.2f",
+                            primary.x,
+                            primary.y,
+                            primary.size
+                        ))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white)
+                    } else {
+                        Text(String(
+                            format: "%@ (%.2f,%.2f) Z:%.2f",
+                            primary.side.prefix(1).uppercased(),
+                            primary.x,
+                            primary.y,
+                            primary.size
+                        ))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white)
+                    }
                 } else {
-                    Text("手をカメラに映してください")
+                    Text(tracker.config.handMode == .greenLED ? "緑LEDを映してください" : "手をカメラに映してください")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -363,7 +376,45 @@ private struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("軸の調整（手）") {
+                Section("手のトラッキング方式") {
+                    Picker("検出モード", selection: $config.handMode) {
+                        ForEach(HandTrackingMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+
+                    if config.handMode == .greenLED {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("緑の感度しきい値")
+                                Spacer()
+                                Text("\(Int(config.ledGreenThreshold))")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $config.ledGreenThreshold, in: 15...120, step: 1)
+                            Text("低い＝反応しやすい / 高い＝誤検出を減らす")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("明るさ下限（Y）")
+                                Spacer()
+                                Text("\(Int(config.ledMinBrightness))")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: $config.ledMinBrightness, in: 40...240, step: 2)
+                            Text("暗い緑の背景を拾う場合は上げてください")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Section("軸の調整（手 / LED）") {
                     Toggle("左右反転（X軸）", isOn: $config.invertHandX)
                     Toggle("上下反転（Y軸）", isOn: $config.invertHandY)
                     Toggle("X / Y 軸を入れ替え（横置き用）", isOn: $config.swapHandXY)

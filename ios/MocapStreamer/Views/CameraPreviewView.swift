@@ -88,10 +88,35 @@ struct TrackingOverlayView: View {
                 context.fill(tipDot, with: .color(.yellow))
             }
 
-            // Draw detected hands (wrist -> palm + pinch/openness feedback)
+            // Draw detected LED marker or Vision hand pose
             for hand in hands {
                 let px = hand.x * size.width
                 let py = hand.y * size.height
+
+                if hand.side == "led_green" {
+                    let radius = 14.0 + hand.size * 22.0
+                    let ring = Path(
+                        ellipseIn: CGRect(
+                            x: px - radius,
+                            y: py - radius,
+                            width: radius * 2,
+                            height: radius * 2
+                        )
+                    )
+                    context.stroke(ring, with: .color(.green), lineWidth: 3)
+
+                    var crosshair = Path()
+                    crosshair.move(to: CGPoint(x: px - radius - 8, y: py))
+                    crosshair.addLine(to: CGPoint(x: px + radius + 8, y: py))
+                    crosshair.move(to: CGPoint(x: px, y: py - radius - 8))
+                    crosshair.addLine(to: CGPoint(x: px, y: py + radius + 8))
+                    context.stroke(crosshair, with: .color(.green.opacity(0.85)), lineWidth: 1.5)
+
+                    let centerDot = Path(ellipseIn: CGRect(x: px - 5, y: py - 5, width: 10, height: 10))
+                    context.fill(centerDot, with: .color(.green))
+                    continue
+                }
+
                 let wx = hand.wristX * size.width
                 let wy = hand.wristY * size.height
 
