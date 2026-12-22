@@ -1,0 +1,85 @@
+{
+  "name": "FPS / Action (例)",
+  "thresholds": {
+    "yaw_deg": 15.0,
+    "pitch_deg": 12.0,
+    "roll_deg": 15.0,
+    "pinch": 0.65,
+    "fist_openness": 0.25,
+    "open_openness": 0.75,
+    "hand_edge_low": 0.32,
+    "hand_edge_high": 0.68,
+    "clap_distance": 0.18
+  },
+  "rules": [
+    {
+      "id": "dash_right",
+      "description": "顔を右 + 右手ピンチ → ダッシュ右 (Shift + D)",
+      "all_of": ["face.yaw_right", "hand.right.pinch"],
+      "keys": ["shift", "d"],
+      "mode": "hold",
+      "suppresses": ["move_right", "action_pinch"]
+    },
+    {
+      "id": "dash_left",
+      "description": "顔を左 + 左手ピンチ → ダッシュ左 (Shift + A)",
+      "all_of": ["face.yaw_left", "hand.left.pinch"],
+      "keys": ["shift", "a"],
+      "mode": "hold",
+      "suppresses": ["move_left"]
+    },
+    {
+      "id": "move_right",
+      "description": "顔を右 → D",
+      "all_of": ["face.yaw_right"],
+      "keys": ["d"],
+      "mode": "hold"
+    },
+    {
+      "id": "move_left",
+      "description": "顔を左 → A",
+      "all_of": ["face.yaw_left"],
+      "keys": ["a"],
+      "mode": "hold"
+    },
+    {
+      "id": "move_forward",
+      "description": "顔を上 → W",
+      "all_of": ["face.pitch_up"],
+      "keys": ["w"],
+      "mode": "hold"
+    },
+    {
+      "id": "move_back",
+      "description": "顔を下 → S",
+      "all_of": ["face.pitch_down"],
+      "keys": ["s"],
+      "mode": "hold"
+    },
+    {
+      "id": "action_pinch",
+      "description": "右手ピンチ → E (インタラクト / 決定)",
+      "all_of": ["hand.right.pinch"],
+      "keys": ["e"],
+      "mode": "tap",
+      "tap_ms": 80,
+      "cooldown_ms": 250
+    },
+    {
+      "id": "guard_fist",
+      "description": "左手グー → 右クリック代替/防御 (Q)",
+      "all_of": ["hand.left.fist"],
+      "keys": ["q"],
+      "mode": "hold"
+    },
+    {
+      "id": "jump_both_up",
+      "description": "両手を上げる → Space (ジャンプ)",
+      "all_of": ["hands.both_up"],
+      "keys": ["space"],
+      "mode": "tap",
+      "tap_ms": 100,
+      "cooldown_ms": 300
+    }
+  ]
+}

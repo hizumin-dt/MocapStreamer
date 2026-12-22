@@ -1,0 +1,49 @@
+{
+  "name": "Racing (例)",
+  "thresholds": {
+    "yaw_deg": 12.0,
+    "pitch_deg": 10.0,
+    "roll_deg": 12.0,
+    "pinch": 0.65,
+    "fist_openness": 0.25,
+    "hand_edge_low": 0.30,
+    "hand_edge_high": 0.70
+  },
+  "rules": [
+    {
+      "id": "steer_left",
+      "description": "顔を左に傾ける → A (左ハンドル)",
+      "all_of": ["face.roll_left"],
+      "keys": ["a"],
+      "mode": "hold"
+    },
+    {
+      "id": "steer_right",
+      "description": "顔を右に傾ける → D (右ハンドル)",
+      "all_of": ["face.roll_right"],
+      "keys": ["d"],
+      "mode": "hold"
+    },
+    {
+      "id": "accel",
+      "description": "右手パー or 顔を上 → W (アクセル)",
+      "all_of": ["hand.right.open"],
+      "keys": ["w"],
+      "mode": "hold"
+    },
+    {
+      "id": "brake",
+      "description": "左手グー → S (ブレーキ)",
+      "all_of": ["hand.left.fist"],
+      "keys": ["s"],
+      "mode": "hold"
+    },
+    {
+      "id": "nitro_combo",
+      "description": "右手ピンチ + 顔を上げる → Space (ニトロ)",
+      "all_of": ["hand.right.pinch", "face.pitch_up"],
+      "keys": ["space"],
+      "mode": "hold"
+    }
+  ]
+}
