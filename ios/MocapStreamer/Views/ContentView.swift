@@ -363,6 +363,24 @@ private struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("軸の調整（手）") {
+                    Toggle("左右反転（X軸）", isOn: $config.invertHandX)
+                    Toggle("上下反転（Y軸）", isOn: $config.invertHandY)
+                    Toggle("X / Y 軸を入れ替え（横置き用）", isOn: $config.swapHandXY)
+                }
+
+                Section("軸の調整（顔）") {
+                    Toggle("左右の向き反転（Yaw）", isOn: $config.invertFaceYaw)
+                    Toggle("上下の向き反転（Pitch）", isOn: $config.invertFacePitch)
+                    Toggle("傾き反転（Roll）", isOn: $config.invertFaceRoll)
+                    Toggle("顔位置の左右反転（X軸）", isOn: $config.invertFaceX)
+                    Toggle("顔位置の上下反転（Y軸）", isOn: $config.invertFaceY)
+
+                    Button("軸設定を初期値に戻す", role: .destructive) {
+                        config.resetAxes()
+                    }
+                }
+
                 Section("推論の最適化プリセット（カメラは常時60Hz）") {
                     Picker("モード", selection: $config.preset) {
                         ForEach(PerformancePreset.allCases) { preset in
@@ -394,7 +412,7 @@ private struct SettingsSheet: View {
                     }
                 }
             }
-            .navigationTitle("トラッキング最適化設定")
+            .navigationTitle("軸・トラッキング設定")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

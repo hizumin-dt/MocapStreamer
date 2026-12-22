@@ -3,7 +3,7 @@ import Foundation
 /// Tracking frequency optimization preset.
 /// Camera capture runs at 60Hz, while Vision inference is scheduled according to the preset
 /// to balance latency, battery life, and thermal headroom.
-enum PerformancePreset: String, CaseIterable, Identifiable {
+enum PerformancePreset: String, CaseIterable, Identifiable, Codable {
     case ultraLight = "ultra_light"
     case balanced = "balanced"
     case full60Hz = "full_60hz"
@@ -109,7 +109,7 @@ struct TrackingTelemetry: Sendable {
 }
 
 /// Configuration shared between UI and the 60Hz capture pipeline.
-struct TrackerConfig: Sendable, Equatable {
+struct TrackerConfig: Sendable, Equatable, Codable {
     var preset: PerformancePreset = .balanced
     var maxHands: Int = 2
     var useFrontCamera: Bool = true
@@ -117,4 +117,41 @@ struct TrackerConfig: Sendable, Equatable {
     var enableSmoothing: Bool = true
     var autoThermalThrottle: Bool = true
     var emitEveryCameraFrame: Bool = false
+
+    // User-adjustable axis controls
+    var invertHandX: Bool = false
+    var invertHandY: Bool = false
+    var swapHandXY: Bool = false
+    var invertFaceYaw: Bool = false
+    var invertFacePitch: Bool = false
+    var invertFaceRoll: Bool = false
+    var invertFaceX: Bool = false
+    var invertFaceY: Bool = false
+
+    mutating func resetAxes() {
+        invertHandX = false
+        invertHandY = false
+        swapHandXY = false
+        invertFaceYaw = false
+        invertFacePitch = false
+        invertFaceRoll = false
+        invertFaceX = false
+        invertFaceY = false
+    }
+
+    private static let storageKey = "MocapStreamer.TrackerConfig.v1"
+
+    static func load() -> TrackerConfig {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(TrackerConfig.self, from: data) else {
+            return TrackerConfig()
+        }
+        return decoded
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
+    }
 }

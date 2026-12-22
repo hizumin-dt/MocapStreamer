@@ -9,8 +9,9 @@ import os
 final class MotionTracker: ObservableObject {
     @Published var telemetry = TrackingTelemetry()
     @Published var networkStats = NetworkStats()
-    @Published var config = TrackerConfig() {
+    @Published var config: TrackerConfig {
         didSet {
+            config.save()
             pipeline.updateConfig(config)
             if oldValue.useFrontCamera != config.useFrontCamera {
                 pipeline.switchCamera(useFront: config.useFrontCamera)
@@ -27,9 +28,11 @@ final class MotionTracker: ObservableObject {
     private let udpStreamer = UDPStreamer()
 
     init() {
+        let initialConfig = TrackerConfig.load()
         let session = AVCaptureSession()
+        self.config = initialConfig
         self.captureSession = session
-        self.pipeline = CapturePipeline(session: session, initialConfig: TrackerConfig())
+        self.pipeline = CapturePipeline(session: session, initialConfig: initialConfig)
 
         let streamer = self.udpStreamer
         pipeline.onPacket = { packet in
@@ -460,10 +463,10 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
                 : (smoothedInferenceMs * 0.85 + elapsedMs * 0.15)
 
             if runFace {
-                processFaceResults(timestamp: nowMono, mirrorX: mirrorX, enableSmoothing: config.enableSmoothing)
+                processFaceResults(timestamp: nowMono, mirrorX: mirrorX, config: config)
             }
             if runHand {
-                processHandResults(timestamp: nowMono, mirrorX: mirrorX, enableSmoothing: config.enableSmoothing)
+                processHandResults(timestamp: nowMono, mirrorX: mirrorX, config: config)
             }
         }
 
@@ -500,7 +503,7 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
 
     // MARK: - Vision Post-Processing
 
-    private func processFaceResults(timestamp: Double, mirrorX: Bool, enableSmoothing: Bool) {
+    private func processFaceResults(timestamp: Double, mirrorX: Bool, config: TrackerConfig) {
         guard let observations = faceRequest.results, !observations.isEmpty else {
             latestRawFace = .empty
             latestFilteredFace = .empty
@@ -516,10 +519,14 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
         let rawPitchDeg = (primary.pitch?.doubleValue ?? 0.0) * 180.0 / .pi
         let rawRollDeg = (primary.roll?.doubleValue ?? 0.0) * 180.0 / .pi
 
-        // Make +yaw turn right and +roll tilt clockwise in the user's mirrored selfie view
-        let signedYaw = mirrorX ? -rawYawDeg : rawYawDeg
-        let signedPitch = -rawPitchDeg // Invert Vision pitch so +pitch = looking up
-        let signedRoll = mirrorX ? -rawRollDeg : rawRollDeg
+        // Base orientation in mirrored selfie view (+yaw = right, +pitch = up, +roll = clockwise)
+        var signedYaw = mirrorX ? -rawYawDeg : rawYawDeg
+        var signedPitch = -rawPitchDeg
+        var signedRoll = mirrorX ? -rawRollDeg : rawRollDeg
+
+        if config.invertFaceYaw { signedYaw = -signedYaw }
+        if config.invertFacePitch { signedPitch = -signedPitch }
+        if config.invertFaceRoll { signedRoll = -signedRoll }
 
         if pendingCalibration {
             neutralYaw = signedYaw
@@ -531,8 +538,10 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
 
         let centerX = Double(primary.boundingBox.midX)
         let centerY = Double(primary.boundingBox.midY)
-        let normX = mirrorX ? (1.0 - centerX) : centerX
-        let normY = 1.0 - centerY // Convert Vision bottom-left to screen top-left
+        var normX = mirrorX ? (1.0 - centerX) : centerX
+        var normY = 1.0 - centerY // Convert Vision bottom-left to screen top-left
+        if config.invertFaceX { normX = 1.0 - normX }
+        if config.invertFaceY { normY = 1.0 - normY }
 
         let raw = FacePayload(
             detected: true,
@@ -546,10 +555,10 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
         )
 
         latestRawFace = raw
-        latestFilteredFace = enableSmoothing ? faceFilter.filter(raw, timestamp: timestamp) : raw
+        latestFilteredFace = config.enableSmoothing ? faceFilter.filter(raw, timestamp: timestamp) : raw
     }
 
-    private func processHandResults(timestamp: Double, mirrorX: Bool, enableSmoothing: Bool) {
+    private func processHandResults(timestamp: Double, mirrorX: Bool, config: TrackerConfig) {
         guard let observations = handRequest.results, !observations.isEmpty else {
             latestHands = []
             return
@@ -572,11 +581,24 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
             }
             let baseWrist = validWrist ?? primaryPoint
 
-            // Inverted X and Y axes per user orientation feedback
-            let palmX = mirrorX ? Double(primaryPoint.location.x) : (1.0 - Double(primaryPoint.location.x))
-            let palmY = Double(primaryPoint.location.y)
-            let wristX = mirrorX ? Double(baseWrist.location.x) : (1.0 - Double(baseWrist.location.x))
-            let wristY = Double(baseWrist.location.y)
+            // Base screen-space coordinates: (0,0) = top-left, (1,1) = bottom-right
+            var palmX = mirrorX ? (1.0 - Double(primaryPoint.location.x)) : Double(primaryPoint.location.x)
+            var palmY = 1.0 - Double(primaryPoint.location.y)
+            var wristX = mirrorX ? (1.0 - Double(baseWrist.location.x)) : Double(baseWrist.location.x)
+            var wristY = 1.0 - Double(baseWrist.location.y)
+
+            if config.swapHandXY {
+                swap(&palmX, &palmY)
+                swap(&wristX, &wristY)
+            }
+            if config.invertHandX {
+                palmX = 1.0 - palmX
+                wristX = 1.0 - wristX
+            }
+            if config.invertHandY {
+                palmY = 1.0 - palmY
+                wristY = 1.0 - wristY
+            }
 
             let handScale = max(0.03, distance(baseWrist.location, primaryPoint.location))
             let sideLabel = "hand_\(index)"
@@ -594,7 +616,7 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
                 conf: clamp01(Double(primaryPoint.confidence))
             )
 
-            if enableSmoothing {
+            if config.enableSmoothing {
                 var bank = handFilters[sideLabel] ?? HandFilterBank()
                 let filtered = bank.filter(rawHand, timestamp: timestamp)
                 handFilters[sideLabel] = bank
