@@ -261,22 +261,30 @@ class GloveUdpReceiver:
 
             try:
                 obj = json.loads(raw.decode("utf-8"))
-                now = time.monotonic()
-                frame = GloveFrame.from_dict(obj, received_at=now)
             except Exception:
                 continue
+            self.ingest_dict(obj)
 
-            with self._lock:
-                self._frames[frame.side] = frame
-                if frame.shot:
-                    self._shot_until[frame.side] = now + 0.12
-                self._packet_count += 1
+    def ingest_dict(self, obj: dict[str, Any], now: Optional[float] = None) -> Optional[GloveFrame]:
+        """Ingest a decoded glove packet dict (from UDP or embedded BLE)."""
+        ts = time.monotonic() if now is None else now
+        try:
+            frame = GloveFrame.from_dict(obj, received_at=ts)
+        except Exception:
+            return None
 
-            if self.on_frame is not None:
-                try:
-                    self.on_frame(frame)
-                except Exception:
-                    pass
+        with self._lock:
+            self._frames[frame.side] = frame
+            if frame.shot:
+                self._shot_until[frame.side] = ts + 0.12
+            self._packet_count += 1
+
+        if self.on_frame is not None:
+            try:
+                self.on_frame(frame)
+            except Exception:
+                pass
+        return frame
 
     def latest(
         self,

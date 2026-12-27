@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#bg)" stroke="#38bdf8" stroke-width="3"/>
+  <!-- Green LED tracking beacon -->
+  <circle cx="92" cy="34" r="14" fill="#22c55e" opacity="0.22"/>
+  <circle cx="92" cy="34" r="7" fill="#22c55e"/>
+  <!-- Stylized data glove fingers -->
+  <g fill="none" stroke="url(#glow)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M40 72 V44"/>
+    <path d="M54 68 V34"/>
+    <path d="M68 70 V38"/>
+    <path d="M82 76 V50"/>
+    <path d="M30 78 L40 72 L82 76 L80 94 C78 102 68 106 56 106 C42 106 34 98 30 78 Z"/>
+  </g>
+</svg>

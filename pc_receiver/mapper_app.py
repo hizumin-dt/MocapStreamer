@@ -1,33 +1,39 @@
 #!/usr/bin/env python3
 """
-MocapStreamer Custom Key & Mouse Mapper Web Application.
+MocapStreamer All-in-One Custom Key & Mouse Mapper Application.
 
-Runs a lightweight local web server (default: http://127.0.0.1:8765) using only the
-Python standard library alongside the real-time 60Hz sensor fusion & uinput engine.
-
-Inputs:
-- iPhone MocapStreamer UDP (default port 9000): face orientation + green LED position
-- XIAO nRF52840 Sense BLE-to-UDP bridge (default port 9001): left & right glove fingers + IMU
+Single-process desktop application (no terminal juggling required):
+- Embedded BLE manager auto-connects to XIAO nRF52840 Sense gloves
+  (MocapGlove-R / MocapGlove-L) and supports sending BLE commands (SHOT / o / b)
+- Built-in iPhone UDP receiver (port 9000) + optional external glove UDP (port 9001)
+- Real-time 60Hz sensor fusion & Linux /dev/uinput dual-device (Keyboard + Mouse) output
+- Local Web UI auto-opens in standalone app window mode (--app=) or default browser
+- Single-instance detection: clicking the launcher again reopens the existing UI
 
 Usage:
-    cd pc_receiver
     python3 mapper_app.py
-    # Then open http://127.0.0.1:8765 in your browser
+    # Optional flags: --no-browser, --no-ble, --ble-names MocapGlove-R,MocapGlove-L
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import re
+import shutil
+import subprocess
 import threading
 import time
+import urllib.request
+import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import unquote, urlparse
 
+from ble_glove_bridge import CMD_CHAR_UUID, DATA_CHAR_UUID, decode_ble_packet
 from mapper_engine import (
     ALL_OUTPUT_NAMES,
     CHANNEL_SPECS,
@@ -45,6 +51,17 @@ BASE_DIR = Path(__file__).resolve().parent
 WEB_UI_PATH = BASE_DIR / "web_ui" / "index.html"
 DEFAULT_PROFILES_DIR = BASE_DIR / "profiles" / "mapper"
 DEFAULT_PROFILE_NAME = "fps_glove_led"
+DEFAULT_BLE_NAMES = ("MocapGlove-R", "MocapGlove-L")
+
+APP_BROWSER_BINARIES = (
+    "chromium",
+    "google-chrome-stable",
+    "google-chrome",
+    "brave",
+    "brave-browser",
+    "vivaldi-stable",
+    "microsoft-edge-stable",
+)
 
 
 def sanitize_profile_slug(name: str) -> str:
@@ -57,8 +74,265 @@ def sanitize_profile_slug(name: str) -> str:
     return cleaned
 
 
+def open_app_window(url: str) -> str:
+    """Open the UI in a frameless Chromium app window if available, else default browser."""
+    for binary in APP_BROWSER_BINARIES:
+        exe = shutil.which(binary)
+        if exe:
+            try:
+                subprocess.Popen(
+                    [exe, f"--app={url}", "--new-window"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                return f"app-window:{binary}"
+            except OSError:
+                continue
+
+    webbrowser.open(url)
+    return "default-browser"
+
+
+def is_server_running(url: str, timeout: float = 0.4) -> bool:
+    """Check whether an instance of mapper_app is already responding on the port."""
+    try:
+        with urllib.request.urlopen(f"{url}/api/state", timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Embedded BLE Manager (Replaces separate ble_glove_bridge.py terminal)
+# ---------------------------------------------------------------------------
+
+
+class EmbeddedBleManager:
+    """Runs bleak auto-discovery & notifications inside mapper_app in a background thread."""
+
+    def __init__(
+        self,
+        device_names: tuple[str, ...],
+        on_packet: Callable[[dict[str, Any]], None],
+        enabled: bool = True,
+    ) -> None:
+        self.device_names = tuple(n.strip() for n in device_names if n.strip())
+        self.on_packet = on_packet
+        self.enabled = enabled and bool(self.device_names)
+
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._stop_event = threading.Event()
+        self._rescan_async: Optional[asyncio.Event] = None
+        self._bleak_available: Optional[bool] = None
+        self._clients: dict[str, Any] = {}
+        self._devices: dict[str, dict[str, Any]] = {
+            name: {
+                "name": name,
+                "side": "left" if name.upper().endswith("-L") else "right",
+                "status": "disabled" if not self.enabled else "idle",
+                "address": "",
+                "packets": 0,
+                "error": "",
+            }
+            for name in self.device_names
+        }
+
+    def start(self) -> None:
+        if not self.enabled:
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._thread_main, name="EmbeddedBleManager", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(self._cancel_all_tasks, loop)
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+
+    @staticmethod
+    def _cancel_all_tasks(loop: asyncio.AbstractEventLoop) -> None:
+        for task in asyncio.all_tasks(loop):
+            task.cancel()
+
+    def _set_device_state(self, name: str, **kwargs: Any) -> None:
+        with self._lock:
+            entry = self._devices.get(name)
+            if entry is not None:
+                entry.update(kwargs)
+
+    def trigger_rescan(self) -> None:
+        loop = self._loop
+        ev = self._rescan_async
+        if loop is not None and ev is not None and loop.is_running():
+            loop.call_soon_threadsafe(ev.set)
+
+    def send_command(self, target: str, command: str) -> dict[str, Any]:
+        """Write a short ASCII command (e.g. 'SHOT', 'o', 'b') to a connected BLE glove."""
+        cmd = command.strip()
+        if not cmd:
+            raise ValueError("コマンドが空です。")
+        if not self.enabled:
+            raise RuntimeError("BLE機能が無効になっています。")
+
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            raise RuntimeError("BLEマネージャーが起動していません。")
+
+        with self._lock:
+            resolved_name = None
+            target_lower = target.strip().lower()
+            for name, info in self._devices.items():
+                if name.lower() == target_lower or info["side"] == target_lower:
+                    if name in self._clients:
+                        resolved_name = name
+                        break
+            client = self._clients.get(resolved_name) if resolved_name else None
+
+        if client is None or resolved_name is None:
+            raise RuntimeError(f"グローブ ({target}) がBLE接続されていません。")
+
+        async def _write() -> None:
+            await client.write_gatt_char(CMD_CHAR_UUID, cmd.encode("utf-8"), response=False)
+
+        fut = asyncio.run_coroutine_threadsafe(_write(), loop)
+        fut.result(timeout=3.0)
+        return {"sent": True, "target": resolved_name, "command": cmd}
+
+    def status_dict(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "enabled": self.enabled,
+                "bleak_available": self._bleak_available,
+                "devices": [dict(v) for v in self._devices.values()],
+            }
+
+    def _thread_main(self) -> None:
+        try:
+            import bleak  # noqa: F401
+        except ImportError:
+            with self._lock:
+                self._bleak_available = False
+                for info in self._devices.values():
+                    info["status"] = "missing_bleak"
+                    info["error"] = "python-bleak 未インストール (sudo pacman -S python-bleak)"
+            return
+
+        with self._lock:
+            self._bleak_available = True
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
+        self._rescan_async = asyncio.Event()
+        try:
+            loop.run_until_complete(self._run_all())
+        except asyncio.CancelledError:
+            pass
+        finally:
+            try:
+                pending = asyncio.all_tasks(loop)
+                for t in pending:
+                    t.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            except Exception:
+                pass
+            loop.close()
+            self._loop = None
+
+    async def _run_all(self) -> None:
+        tasks = [asyncio.create_task(self._device_loop(name)) for name in self.device_names]
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _device_loop(self, device_name: str) -> None:
+        from bleak import BleakClient, BleakScanner  # type: ignore
+
+        while not self._stop_event.is_set():
+            self._set_device_state(device_name, status="scanning", error="")
+            try:
+                device = await BleakScanner.find_device_by_name(device_name, timeout=6.0)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._set_device_state(device_name, status="error", error=str(exc))
+                await self._sleep_or_rescan(3.0)
+                continue
+
+            if device is None:
+                self._set_device_state(device_name, status="scanning")
+                await self._sleep_or_rescan(1.5)
+                continue
+
+            disconnected = asyncio.Event()
+
+            def on_disconnect(_client: Any) -> None:
+                disconnected.set()
+
+            def on_notify(_sender: Any, data: bytearray) -> None:
+                try:
+                    pkt = decode_ble_packet(data)
+                except ValueError:
+                    return
+                with self._lock:
+                    info = self._devices.get(device_name)
+                    if info is not None:
+                        info["packets"] += 1
+                        info["side"] = pkt["side"]
+                self.on_packet(pkt)
+
+            self._set_device_state(device_name, status="connecting", address=getattr(device, "address", ""))
+            try:
+                async with BleakClient(device, disconnected_callback=on_disconnect) as client:
+                    with self._lock:
+                        self._clients[device_name] = client
+                    self._set_device_state(
+                        device_name,
+                        status="connected",
+                        address=getattr(device, "address", ""),
+                        error="",
+                    )
+                    await client.start_notify(DATA_CHAR_UUID, on_notify)
+                    await disconnected.wait()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._set_device_state(device_name, status="error", error=str(exc))
+            finally:
+                with self._lock:
+                    self._clients.pop(device_name, None)
+                if not self._stop_event.is_set():
+                    self._set_device_state(device_name, status="scanning")
+
+            await self._sleep_or_rescan(1.5)
+
+    async def _sleep_or_rescan(self, seconds: float) -> None:
+        ev = self._rescan_async
+        if ev is None:
+            await asyncio.sleep(seconds)
+            return
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=seconds)
+            ev.clear()
+        except asyncio.TimeoutError:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# Runtime Coordinator
+# ---------------------------------------------------------------------------
+
+
 class MapperRuntime:
-    """Owns UDP receivers, the 60Hz UnifiedMapperEngine loop, and profile storage."""
+    """Owns iPhone UDP, Glove UDP, embedded BLE manager, 60Hz mapper loop, and profiles."""
 
     def __init__(
         self,
@@ -68,6 +342,8 @@ class MapperRuntime:
         initial_profile: Optional[str] = None,
         stale_sec: float = 0.5,
         output_mode: str = "dry-run",
+        enable_ble: bool = True,
+        ble_names: tuple[str, ...] = DEFAULT_BLE_NAMES,
     ) -> None:
         self.iphone_port = iphone_port
         self.glove_port = glove_port
@@ -96,6 +372,11 @@ class MapperRuntime:
         self._glove_rx = GloveUdpReceiver(
             port=self.glove_port,
             on_frame=lambda _g: self._wake.set(),
+        )
+        self._ble = EmbeddedBleManager(
+            device_names=ble_names,
+            on_packet=self.ingest_glove_dict,
+            enabled=enable_ble,
         )
 
         if output_mode == "uinput":
@@ -129,6 +410,7 @@ class MapperRuntime:
         self._stop.clear()
         self._iphone_rx.start()
         self._glove_rx.start()
+        self._ble.start()
         self._thread = threading.Thread(target=self._loop, name="MapperRuntimeLoop", daemon=True)
         self._thread.start()
 
@@ -138,6 +420,7 @@ class MapperRuntime:
         if self._thread is not None:
             self._thread.join(timeout=1.5)
             self._thread = None
+        self._ble.stop()
         self._iphone_rx.stop()
         self._glove_rx.stop()
         self.engine.release_all()
@@ -145,6 +428,10 @@ class MapperRuntime:
             self.engine.backend.close()
         except Exception:
             pass
+
+    def ingest_glove_dict(self, obj: dict[str, Any]) -> None:
+        """Directly feed a decoded BLE glove packet into the runtime without UDP overhead."""
+        self._glove_rx.ingest_dict(obj)
 
     def _loop(self) -> None:
         tick_interval = 1.0 / 60.0
@@ -175,6 +462,15 @@ class MapperRuntime:
         with self._lock:
             self._last_snapshot = snapshot
         return snapshot
+
+    # --- BLE Controls ---
+
+    def rescan_ble(self) -> dict[str, Any]:
+        self._ble.trigger_rescan()
+        return self._ble.status_dict()
+
+    def send_ble_command(self, target: str, command: str) -> dict[str, Any]:
+        return self._ble.send_command(target, command)
 
     # --- Output Mode & Safety ---
 
@@ -284,6 +580,7 @@ class MapperRuntime:
             "output_mode": mode,
             "active_profile_id": active_profile_id,
             "ports": {"iphone_udp": self.iphone_port, "glove_udp": self.glove_port},
+            "ble": self._ble.status_dict(),
             "sources": {
                 "face_ok": snap.face_ok,
                 "led_ok": snap.led_ok,
@@ -304,10 +601,13 @@ class MapperRuntime:
 # ---------------------------------------------------------------------------
 
 
-def make_handler(runtime: MapperRuntime, ui_path: Path = WEB_UI_PATH) -> type[BaseHTTPRequestHandler]:
+def make_handler(
+    runtime: MapperRuntime,
+    ui_path: Path = WEB_UI_PATH,
+    on_shutdown: Optional[Callable[[], None]] = None,
+) -> type[BaseHTTPRequestHandler]:
     class MapperHTTPHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
-            # Suppress noisy per-poll access logs
             return
 
         def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
@@ -428,6 +728,25 @@ def make_handler(runtime: MapperRuntime, ui_path: Path = WEB_UI_PATH) -> type[Ba
                     self._send_json({"output_mode": "dry-run", "stopped": True})
                     return
 
+                if path == "/api/ble/rescan":
+                    ble_status = runtime.rescan_ble()
+                    self._send_json({"ble": ble_status})
+                    return
+
+                if path == "/api/ble/command":
+                    target = str(body.get("target") or "right")
+                    command = str(body.get("command") or "")
+                    result = runtime.send_ble_command(target, command)
+                    self._send_json(result)
+                    return
+
+                if path == "/api/shutdown":
+                    runtime.emergency_stop()
+                    self._send_json({"shutting_down": True})
+                    if on_shutdown is not None:
+                        threading.Thread(target=on_shutdown, daemon=True).start()
+                    return
+
                 if path == "/api/inject":
                     clear = bool(body.get("clear", False))
                     raw_vals = body.get("values") or {}
@@ -467,21 +786,48 @@ def create_server(
     runtime: MapperRuntime,
     web_host: str = "127.0.0.1",
     web_port: int = 8765,
+    on_shutdown: Optional[Callable[[], None]] = None,
 ) -> ThreadingHTTPServer:
-    handler_cls = make_handler(runtime)
+    server_ref: list[Optional[ThreadingHTTPServer]] = [None]
+
+    def _trigger_shutdown() -> None:
+        if on_shutdown is not None:
+            on_shutdown()
+        srv = server_ref[0]
+        if srv is not None:
+            time.sleep(0.08)
+            srv.shutdown()
+
+    handler_cls = make_handler(runtime, on_shutdown=_trigger_shutdown)
     server = ThreadingHTTPServer((web_host, web_port), handler_cls)
     server.daemon_threads = True
+    server_ref[0] = server
     return server
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="MocapStreamer Custom Key & Mouse Mapper Web App"
+        description="MocapStreamer All-in-One Key & Mouse Mapper App (BLE + UDP + UI)"
     )
     parser.add_argument("--web-host", default="127.0.0.1", help="Web UI bind host (default: 127.0.0.1)")
     parser.add_argument("--web-port", type=int, default=8765, help="Web UI port (default: 8765)")
     parser.add_argument("--iphone-port", type=int, default=9000, help="iPhone UDP port (default: 9000)")
-    parser.add_argument("--glove-port", type=int, default=9001, help="Glove UDP port (default: 9001)")
+    parser.add_argument("--glove-port", type=int, default=9001, help="External glove UDP port (default: 9001)")
+    parser.add_argument(
+        "--ble-names",
+        default=",".join(DEFAULT_BLE_NAMES),
+        help="Comma-separated BLE glove names to auto-connect (default: MocapGlove-R,MocapGlove-L)",
+    )
+    parser.add_argument(
+        "--no-ble",
+        action="store_true",
+        help="Disable embedded BLE auto-connection (use UDP 9001 only)",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the app window on startup",
+    )
     parser.add_argument("--profile", default=None, help="Initial profile ID or JSON path")
     parser.add_argument(
         "--mode",
@@ -491,32 +837,46 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    url = f"http://{args.web_host}:{args.web_port}"
+
+    # Single-instance check: if already running, just reopen the UI window and exit cleanly.
+    if is_server_running(url):
+        if not args.no_browser:
+            open_app_window(url)
+        print(f"[INFO] MocapStreamer Mapper is already running at {url}. Opened window.")
+        return
+
+    ble_names = tuple(n.strip() for n in args.ble_names.split(",") if n.strip())
     runtime = MapperRuntime(
         iphone_port=args.iphone_port,
         glove_port=args.glove_port,
         initial_profile=args.profile,
         output_mode=args.mode,
+        enable_ble=not args.no_ble,
+        ble_names=ble_names,
     )
     runtime.start()
     server = create_server(runtime, args.web_host, args.web_port)
 
     print("=" * 72)
-    print(" MocapStreamer Custom Key & Mouse Mapper")
-    print(f" Web UI    : http://{args.web_host}:{args.web_port}")
+    print(" MocapStreamer All-in-One Key & Mouse Mapper")
+    print(f" App UI    : {url}")
+    print(f" BLE Auto  : {'OFF' if args.no_ble else ', '.join(ble_names)}")
     print(f" iPhone UDP: 0.0.0.0:{args.iphone_port}")
-    print(f" Glove UDP : 0.0.0.0:{args.glove_port}")
-    print(f" Mode      : {args.mode} (画面上でいつでも切替可能)")
+    print(f" Glove UDP : 0.0.0.0:{args.glove_port} (external optional)")
+    print(f" Mode      : {args.mode}")
     print(" iPhone入力用IP候補:")
     print(format_ip_candidates())
-    print(" Ctrl+C で停止")
     print("=" * 72)
+
+    if not args.no_browser:
+        threading.Timer(0.25, lambda: open_app_window(url)).start()
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n[EXIT] Stopping server and releasing keys...")
     finally:
-        server.shutdown()
         server.server_close()
         runtime.stop()
 

@@ -245,6 +245,7 @@ class TestMapperAppIntegration(unittest.TestCase):
                 glove_port=0,
                 profiles_dir=Path(tmp),
                 output_mode="dry-run",
+                enable_ble=False,
             )
             runtime.start()
             iphone_port = runtime._iphone_rx._sock.getsockname()[1]  # type: ignore[union-attr]
@@ -262,6 +263,7 @@ class TestMapperAppIntegration(unittest.TestCase):
                 with urllib.request.urlopen(f"{base_url}/", timeout=2.0) as resp:
                     html = resp.read().decode("utf-8")
                     self.assertIn("MocapStreamer Key &amp; Mouse Mapper", html)
+                    self.assertIn("btn-quit", html)
 
                 # 2. Save a custom user profile via API
                 custom_profile = {
@@ -329,6 +331,54 @@ class TestMapperAppIntegration(unittest.TestCase):
             finally:
                 tx.close()
                 server.shutdown()
+                server.server_close()
+                runtime.stop()
+
+    def test_direct_ble_ingest_rescan_and_shutdown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = MapperRuntime(
+                iphone_port=0,
+                glove_port=0,
+                profiles_dir=Path(tmp),
+                output_mode="dry-run",
+                enable_ble=False,
+            )
+            runtime.start()
+            server = create_server(runtime, "127.0.0.1", 0)
+            web_port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{web_port}"
+
+            try:
+                # Feed a decoded BLE packet directly without UDP
+                runtime.ingest_glove_dict(
+                    {
+                        "side": "left",
+                        "seq": 3,
+                        "fingers": {"thumb": 0.2, "index": 0.9, "middle": 0.1, "ring": 0.1, "pinky": 0.1},
+                        "imu": {"ok": True, "ax": 0.0, "ay": 0.0, "az": 1.0, "gx": 0.0, "gy": 0.0, "gz": 120.0},
+                        "shot": True,
+                        "motor": 220,
+                    }
+                )
+                time.sleep(0.06)
+
+                state = self._http_json(base_url, "/api/state")
+                self.assertTrue(state["sources"]["glove_left_ok"])
+                self.assertAlmostEqual(state["values"]["glove.left.index"], 0.9, places=2)
+                self.assertAlmostEqual(state["values"]["glove.left.gz"], 120.0, places=1)
+                self.assertIn("ble", state)
+
+                rescan = self._http_json(base_url, "/api/ble/rescan", method="POST", body={})
+                self.assertIn("ble", rescan)
+
+                # Verify clean shutdown via /api/shutdown
+                shut = self._http_json(base_url, "/api/shutdown", method="POST", body={})
+                self.assertTrue(shut["shutting_down"])
+                t.join(timeout=2.0)
+                self.assertFalse(t.is_alive())
+            finally:
                 server.server_close()
                 runtime.stop()
 

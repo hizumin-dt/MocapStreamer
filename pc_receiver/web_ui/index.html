@@ -469,6 +469,38 @@
       padding: 8px 10px;
       margin-top: 8px;
     }
+    .ble-panel {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 9px;
+      margin-bottom: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .ble-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .ble-dev-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      padding: 5px 7px;
+      background: rgba(11, 16, 23, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+    }
+    .ble-dev-row.connected { border-color: rgba(34, 197, 94, 0.45); }
+    .ble-actions { display: flex; gap: 4px; flex-wrap: wrap; }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -495,12 +527,23 @@
         <button id="btn-mode-live">本番 (uinput)</button>
       </div>
       <button class="sm danger" id="btn-estop">緊急停止</button>
+      <button class="sm ghost" id="btn-quit" title="キーを解放してアプリ本体を完全終了">アプリ終了</button>
     </div>
   </header>
 
   <main>
-    <!-- Left column: Live sensors + optional simulator -->
+    <!-- Left column: BLE controls + Live sensors + optional simulator -->
     <section class="card">
+      <div class="ble-panel">
+        <div class="ble-head">
+          <span>Bluetooth グローブ (自動接続)</span>
+          <button class="sm ghost" id="btn-ble-rescan">再スキャン</button>
+        </div>
+        <div id="ble-devices-list">
+          <span class="mini-label">BLE 状態を確認中...</span>
+        </div>
+      </div>
+
       <div class="card-header">
         <h2>リアルタイムセンサー</h2>
         <div style="display:flex;gap:6px;align-items:center;">
@@ -523,7 +566,7 @@
       <div class="sensor-list" id="sensor-list"></div>
 
       <div class="hint-box" id="ip-hint">
-        iPhone送信先 (UDP 9000) / グローブブリッジ (UDP 9001) を待機中...
+        iPhone送信先 (UDP 9000) を待機中...
       </div>
     </section>
 
@@ -1284,8 +1327,77 @@
     }
 
     // -----------------------------------------------------------------------
-    // Polling loop (/api/state)
     // -----------------------------------------------------------------------
+    // Embedded BLE status panel & Polling loop (/api/state)
+    // -----------------------------------------------------------------------
+    let lastBleSig = "";
+    let pollTimer = null;
+
+    const BLE_STATUS_LABELS = {
+      connected: "接続済み",
+      connecting: "接続中...",
+      scanning: "検索中...",
+      idle: "待機中",
+      disabled: "無効",
+      missing_bleak: "bleak未導入",
+      error: "エラー",
+    };
+
+    function renderBlePanel(ble) {
+      const container = document.getElementById("ble-devices-list");
+      if (!container || !ble) return;
+      const devices = ble.devices || [];
+      const sig = JSON.stringify(
+        devices.map(d => [d.name, d.status, d.error, d.side])
+      ) + ":" + ble.enabled;
+      if (sig === lastBleSig) return;
+      lastBleSig = sig;
+
+      if (!ble.enabled) {
+        container.innerHTML = `<span class="mini-label">内蔵BLEは無効 (--no-ble)。外部UDP 9001で待機中。</span>`;
+        return;
+      }
+
+      container.innerHTML = devices.map(d => {
+        const st = BLE_STATUS_LABELS[d.status] || d.status;
+        const isConn = d.status === "connected";
+        const sideLabel = d.side === "left" ? "左手" : "右手";
+        const errHtml = d.error ? `<div class="mini-label" style="color:#fca5a5;">${escapeAttr(d.error)}</div>` : "";
+        const btns = isConn ? `
+          <div class="ble-actions">
+            <button class="sm" data-ble-cmd="${escapeAttr(d.name)}:SHOT" title="モータ反動テスト">振動</button>
+            <button class="sm ghost" data-ble-cmd="${escapeAttr(d.name)}:o" title="パー(0.0)を登録">パー(o)</button>
+            <button class="sm ghost" data-ble-cmd="${escapeAttr(d.name)}:b" title="グー(1.0)を登録">グー(b)</button>
+          </div>
+        ` : "";
+        return `
+          <div class="ble-dev-row ${isConn ? "connected" : ""}">
+            <div>
+              <strong>${escapeAttr(d.name)}</strong>
+              <span class="mini-label">(${sideLabel}・${st})</span>
+              ${errHtml}
+            </div>
+            ${btns}
+          </div>
+        `;
+      }).join("");
+
+      container.querySelectorAll("[data-ble-cmd]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+          const [target, command] = btn.dataset.bleCmd.split(":");
+          try {
+            await api("/api/ble/command", {
+              method: "POST",
+              body: JSON.stringify({ target, command }),
+            });
+            showToast(`${target} へ "${command}" を送信しました`);
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+      });
+    }
+
     async function pollState() {
       try {
         const data = await api("/api/state");
@@ -1299,6 +1411,7 @@
         document.getElementById("pill-gl").classList.toggle("on", !!state.liveSources.glove_left_ok);
         updateModeButtons();
         updateLiveSensorDisplays();
+        renderBlePanel(data.ble);
 
         const eng = data.engine || {};
         const pressedEl = document.getElementById("pressed-pills");
@@ -1364,7 +1477,7 @@
       renderActionRules();
       renderAxisRules();
       await pollState();
-      setInterval(pollState, 120);
+      pollTimer = setInterval(pollState, 120);
     }
 
     document.getElementById("cat-tabs").addEventListener("click", (e) => {
@@ -1542,6 +1655,39 @@
       } catch (err) {
         showToast(err.message, true);
       }
+    });
+
+    document.getElementById("btn-ble-rescan").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/ble/rescan", { method: "POST", body: "{}" });
+        lastBleSig = "";
+        renderBlePanel(res.ble);
+        showToast("BLE グローブを再スキャンしています...");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById("btn-quit").addEventListener("click", async () => {
+      if (!confirm("すべてのキー/ボタンを解放して MocapStreamer Mapper を終了しますか？")) {
+        return;
+      }
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      try {
+        await api("/api/shutdown", { method: "POST", body: "{}" });
+      } catch (_err) {
+        // Server may close connection immediately
+      }
+      document.body.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:12px;color:#e6edf7;font-family:var(--font);">
+          <h2 style="margin:0;">MocapStreamer Mapper を終了しました</h2>
+          <p style="margin:0;color:#8ea1bd;">このウィンドウを閉じてください。</p>
+        </div>
+      `;
+      window.close();
     });
 
     init().catch(err => showToast(`初期化失敗: ${err.message}`, true));
