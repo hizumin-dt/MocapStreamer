@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""
+Unit & end-to-end HTTP/UDP integration tests for mapper_engine.py and mapper_app.py.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+from mapper_app import DEFAULT_PROFILES_DIR, MapperRuntime, create_server
+from mapper_engine import (
+    ActionRule,
+    AxisRule,
+    Condition,
+    DryRunInputBackend,
+    GloveFrame,
+    MapperProfile,
+    UnifiedMapperEngine,
+    build_snapshot,
+)
+from mocap_receiver import FaceData, HandData, MotionFrame
+
+
+def _make_motion_frame(
+    yaw: float = 0.0,
+    pitch: float = 0.0,
+    led_x: float = 0.5,
+    led_y: float = 0.5,
+    led_present: bool = True,
+) -> MotionFrame:
+    hands = (
+        (
+            HandData(
+                side="led_green",
+                x=led_x,
+                y=led_y,
+                wrist_x=led_x,
+                wrist_y=led_y,
+                size=0.1,
+                pinch=0.0,
+                openness=0.5,
+                conf=0.95,
+            ),
+        )
+        if led_present
+        else ()
+    )
+    return MotionFrame(
+        version=1,
+        seq=1,
+        ts=1.0,
+        camera_fps=60.0,
+        face=FaceData(detected=True, yaw=yaw, pitch=pitch, roll=0.0, x=0.5, y=0.5, size=0.3, conf=0.98),
+        hands=hands,
+        received_at=time.monotonic(),
+    )
+
+
+def _make_glove(
+    side: str = "right",
+    thumb: float = 0.0,
+    index: float = 0.0,
+    middle: float = 0.0,
+    ring: float = 0.0,
+    pinky: float = 0.0,
+    ax: float = 0.0,
+    ay: float = 0.0,
+    az: float = 1.0,
+    gx: float = 0.0,
+    gy: float = 0.0,
+    gz: float = 0.0,
+    shot: bool = False,
+) -> GloveFrame:
+    return GloveFrame.from_dict(
+        {
+            "side": side,
+            "seq": 10,
+            "fingers": {
+                "thumb": thumb,
+                "index": index,
+                "middle": middle,
+                "ring": ring,
+                "pinky": pinky,
+            },
+            "imu": {"ok": True, "ax": ax, "ay": ay, "az": az, "gx": gx, "gy": gy, "gz": gz},
+            "shot": shot,
+            "motor": 220 if shot else 0,
+        }
+    )
+
+
+class TestMapperEngine(unittest.TestCase):
+    def test_multi_source_and_combo_with_hysteresis(self) -> None:
+        profile = MapperProfile(
+            name="Combo Test",
+            action_rules=(
+                ActionRule(
+                    id="super_fire",
+                    name="LED up + Right index + Face right -> mouse_left + shift",
+                    conditions=(
+                        Condition("led.y", "<=", 0.30, hysteresis=0.05),
+                        Condition("glove.right.index", ">=", 0.70, hysteresis=0.15),
+                        Condition("face.yaw", ">=", 15.0, hysteresis=3.0),
+                    ),
+                    outputs=("mouse_left", "shift"),
+                    mode="hold",
+                ),
+            ),
+        )
+        backend = DryRunInputBackend()
+        engine = UnifiedMapperEngine(profile, backend)
+
+        # Missing glove -> must NOT fire
+        snap_missing = build_snapshot(motion_frame=_make_motion_frame(yaw=20.0, led_y=0.2))
+        res = engine.update(snap_missing, now=1.0)
+        self.assertEqual(res["pressed"], [])
+
+        # All 3 conditions satisfied -> fires both mouse_left and shift
+        snap_hit = build_snapshot(
+            motion_frame=_make_motion_frame(yaw=20.0, led_y=0.2),
+            glove_right=_make_glove(index=0.8),
+        )
+        res = engine.update(snap_hit, now=1.02)
+        self.assertEqual(res["pressed"], ["mouse_left", "shift"])
+
+        # Inside hysteresis band (index=0.60 >= 0.70 - 0.15) -> stays held
+        snap_hyst = build_snapshot(
+            motion_frame=_make_motion_frame(yaw=13.0, led_y=0.33),
+            glove_right=_make_glove(index=0.60),
+        )
+        res = engine.update(snap_hyst, now=1.04)
+        self.assertEqual(res["pressed"], ["mouse_left", "shift"])
+
+        # Below hysteresis band -> releases
+        snap_off = build_snapshot(
+            motion_frame=_make_motion_frame(yaw=13.0, led_y=0.33),
+            glove_right=_make_glove(index=0.40),
+        )
+        res = engine.update(snap_off, now=1.06)
+        self.assertEqual(res["pressed"], [])
+
+    def test_imu_accel_tap_and_wheel_output(self) -> None:
+        profile = MapperProfile(
+            name="IMU Tap",
+            action_rules=(
+                ActionRule(
+                    id="shake_reload",
+                    name="Shake -> R",
+                    conditions=(Condition("glove.right.accel_mag", ">=", 2.0, hysteresis=0.3),),
+                    outputs=("r",),
+                    mode="tap",
+                    tap_ms=80,
+                    cooldown_ms=300,
+                ),
+                ActionRule(
+                    id="left_twist_wheel",
+                    name="Left gyro Z -> wheel_up",
+                    conditions=(Condition("glove.left.gz", ">=", 100.0, hysteresis=20.0),),
+                    outputs=("wheel_up",),
+                    mode="tap",
+                    tap_ms=50,
+                    cooldown_ms=100,
+                ),
+            ),
+        )
+        backend = DryRunInputBackend()
+        engine = UnifiedMapperEngine(profile, backend)
+
+        snap_shake = build_snapshot(
+            glove_right=_make_glove(ax=2.5, ay=0.0, az=0.0),
+            glove_left=_make_glove(side="left", gz=140.0),
+        )
+        res = engine.update(snap_shake, now=10.0)
+        self.assertIn("r", res["pressed"])
+        self.assertEqual(backend.wheel_total, 1)
+
+        # After tap_ms expires, 'r' releases even if still shaking
+        res2 = engine.update(snap_shake, now=10.10)
+        self.assertEqual(res2["pressed"], [])
+
+    def test_axis_mouse_movement_gating_and_accumulator(self) -> None:
+        profile = MapperProfile(
+            name="Axis Test",
+            axis_rules=(
+                AxisRule(
+                    id="gyro_aim_x",
+                    name="Gyro Z -> Mouse X",
+                    channel="glove.right.gz",
+                    target="mouse_x",
+                    center=0.0,
+                    deadzone=10.0,
+                    sensitivity=2.0,
+                    curve=1.0,
+                    max_speed=1000.0,
+                    invert=False,
+                    conditions=(Condition("glove.right.thumb", ">=", 0.6, hysteresis=0.1),),
+                ),
+            ),
+        )
+        backend = DryRunInputBackend()
+        engine = UnifiedMapperEngine(profile, backend)
+
+        # Gate closed (thumb=0.0) -> no mouse movement
+        snap_gated = build_snapshot(glove_right=_make_glove(thumb=0.0, gz=110.0))
+        res0 = engine.update(snap_gated, now=1.0)
+        self.assertEqual(res0["dx"], 0)
+
+        # Gate open (thumb=0.8), gz=110 -> effective=100 -> speed=200 px/s
+        snap_move = build_snapshot(glove_right=_make_glove(thumb=0.8, gz=110.0))
+        res1 = engine.update(snap_move, now=1.05)  # dt=0.05s -> 10 px
+        self.assertEqual(res1["dx"], 10)
+        self.assertEqual(backend.mouse_dx_total, 10)
+
+    def test_sample_profile_loads_cleanly(self) -> None:
+        sample = DEFAULT_PROFILES_DIR / "fps_glove_led.json"
+        self.assertTrue(sample.exists())
+        profile = MapperProfile.from_json_file(sample)
+        self.assertGreaterEqual(len(profile.action_rules), 5)
+        self.assertGreaterEqual(len(profile.axis_rules), 2)
+
+
+class TestMapperAppIntegration(unittest.TestCase):
+    def _http_json(self, base_url: str, path: str, method: str = "GET", body: dict | None = None) -> dict:
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}{path}",
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def test_http_api_udp_fusion_and_profile_save(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = MapperRuntime(
+                iphone_port=0,
+                glove_port=0,
+                profiles_dir=Path(tmp),
+                output_mode="dry-run",
+            )
+            runtime.start()
+            iphone_port = runtime._iphone_rx._sock.getsockname()[1]  # type: ignore[union-attr]
+            glove_port = runtime._glove_rx._sock.getsockname()[1]    # type: ignore[union-attr]
+
+            server = create_server(runtime, "127.0.0.1", 0)
+            web_port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            base_url = f"http://127.0.0.1:{web_port}"
+
+            tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                # 1. Verify HTML page renders
+                with urllib.request.urlopen(f"{base_url}/", timeout=2.0) as resp:
+                    html = resp.read().decode("utf-8")
+                    self.assertIn("MocapStreamer Key &amp; Mouse Mapper", html)
+
+                # 2. Save a custom user profile via API
+                custom_profile = {
+                    "name": "マイFPS設定",
+                    "action_rules": [
+                        {
+                            "id": "custom_shoot",
+                            "name": "人差し指 + 顔右 -> mouse_left",
+                            "enabled": True,
+                            "conditions": [
+                                {"channel": "glove.right.index", "op": ">=", "value": 0.7, "hysteresis": 0.1},
+                                {"channel": "face.yaw", "op": ">=", "value": 10.0, "hysteresis": 2.0},
+                            ],
+                            "outputs": ["mouse_left"],
+                            "mode": "hold",
+                        }
+                    ],
+                    "axis_rules": [],
+                }
+                saved = self._http_json(
+                    base_url,
+                    "/api/profiles/save",
+                    method="POST",
+                    body={"profile_id": "my_fps", "profile": custom_profile},
+                )
+                self.assertEqual(saved["saved"]["profile_id"], "my_fps")
+                self.assertTrue((Path(tmp) / "my_fps.json").exists())
+
+                # 3. Send real UDP packets to both iPhone and Glove ports
+                iphone_pkt = json.dumps(
+                    {
+                        "v": 1,
+                        "seq": 1,
+                        "ts": 1.0,
+                        "fps": 60.0,
+                        "face": {"detected": True, "yaw": 22.0, "pitch": 0.0, "roll": 0.0, "x": 0.5, "y": 0.5, "size": 0.3, "conf": 0.99},
+                        "hands": [{"side": "led_green", "x": 0.65, "y": 0.4, "wrist_x": 0.65, "wrist_y": 0.4, "size": 0.1, "pinch": 0.0, "openness": 0.5, "conf": 0.9}],
+                    }
+                ).encode("utf-8")
+                glove_pkt = json.dumps(
+                    {
+                        "side": "right",
+                        "seq": 5,
+                        "fingers": {"thumb": 0.1, "index": 0.85, "middle": 0.2, "ring": 0.1, "pinky": 0.1},
+                        "imu": {"ok": True, "ax": 0.0, "ay": 0.0, "az": 1.0, "gx": 5.0, "gy": -2.0, "gz": 12.0},
+                        "shot": True,
+                        "motor": 220,
+                    }
+                ).encode("utf-8")
+                tx.sendto(iphone_pkt, ("127.0.0.1", iphone_port))
+                tx.sendto(glove_pkt, ("127.0.0.1", glove_port))
+                time.sleep(0.08)
+
+                state = self._http_json(base_url, "/api/state")
+                self.assertTrue(state["sources"]["face_ok"])
+                self.assertTrue(state["sources"]["led_ok"])
+                self.assertTrue(state["sources"]["glove_right_ok"])
+                self.assertIn("mouse_left", state["engine"]["pressed"])
+                self.assertIn("custom_shoot", state["engine"]["active_rules"])
+
+                # 4. Emergency stop clears keys & stays dry-run
+                estop = self._http_json(base_url, "/api/emergency-stop", method="POST", body={})
+                self.assertTrue(estop["stopped"])
+                self.assertEqual(estop["output_mode"], "dry-run")
+            finally:
+                tx.close()
+                server.shutdown()
+                server.server_close()
+                runtime.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()

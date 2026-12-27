@@ -1,0 +1,1111 @@
+#!/usr/bin/env python3
+"""
+Unified Motion-to-Keyboard/Mouse Mapping Engine for MocapStreamer.
+
+Combines:
+- iPhone MocapStreamer UDP packets (default port 9000): face orientation & green LED / hand position
+- XIAO nRF52840 Sense data gloves via BLE-to-UDP bridge (default port 9001):
+  calibrated 5 fingers + onboard IMU accel/gyro + shot event (left & right hands)
+
+Supports user-defined:
+- Action rules: arbitrary AND combinations of sensor conditions -> keyboard keys,
+  mouse buttons, or scroll wheel (hold / tap modes with hysteresis & suppression)
+- Axis rules: continuous sensor channels -> relative mouse movement (REL_X / REL_Y)
+  or scroll wheel (REL_WHEEL) with deadzone, curve, sensitivity, inversion, and gating conditions
+
+Outputs via either:
+- DryRunInputBackend (safe default; records live state & event log for UI preview)
+- UInputMouseKeyboardBackend (Linux /dev/uinput separate virtual keyboard & mouse devices;
+  works natively on Arch Linux / KDE Plasma Wayland)
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import socket
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional, Protocol
+
+from mocap_receiver import MotionFrame
+
+
+# ---------------------------------------------------------------------------
+# Sensor Channel Catalog
+# ---------------------------------------------------------------------------
+
+CHANNEL_SPECS: tuple[dict[str, Any], ...] = (
+    # Face (iPhone UDP 9000)
+    {"id": "face.detected", "label": "顔 検出", "category": "face", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "face.yaw", "label": "顔 左右 (Yaw)", "category": "face", "unit": "deg", "min": -60.0, "max": 60.0, "step": 1.0, "default_threshold": 15.0, "default_hysteresis": 3.0},
+    {"id": "face.pitch", "label": "顔 上下 (Pitch)", "category": "face", "unit": "deg", "min": -45.0, "max": 45.0, "step": 1.0, "default_threshold": 12.0, "default_hysteresis": 2.5},
+    {"id": "face.roll", "label": "顔 傾き (Roll)", "category": "face", "unit": "deg", "min": -45.0, "max": 45.0, "step": 1.0, "default_threshold": 15.0, "default_hysteresis": 3.0},
+    {"id": "face.x", "label": "顔 画面X", "category": "face", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.65, "default_hysteresis": 0.05},
+    {"id": "face.y", "label": "顔 画面Y", "category": "face", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.65, "default_hysteresis": 0.05},
+    {"id": "face.size", "label": "顔 大きさ(近さ)", "category": "face", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.35, "default_hysteresis": 0.04},
+    # Green LED / camera hand (iPhone UDP 9000)
+    {"id": "led.present", "label": "緑LED 検出", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "led.x", "label": "緑LED 位置X", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.65, "default_hysteresis": 0.05},
+    {"id": "led.y", "label": "緑LED 位置Y", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.35, "default_hysteresis": 0.05},
+    {"id": "led.size", "label": "緑LED 大きさ(距離Z)", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.01, "default_threshold": 0.12, "default_hysteresis": 0.02},
+    # Right Glove (UDP 9001)
+    {"id": "glove.right.connected", "label": "右手 接続", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "glove.right.thumb", "label": "右手 親指", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.right.index", "label": "右手 人差し指", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.right.middle", "label": "右手 中指", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.right.ring", "label": "右手 薬指", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.right.pinky", "label": "右手 小指", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.right.fist", "label": "右手 握り度 (平均)", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.right.open", "label": "右手 開き度", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.right.shot", "label": "右手 射撃トリガー", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "glove.right.ax", "label": "右手 加速度X", "category": "glove_right", "unit": "g", "min": -4.0, "max": 4.0, "step": 0.1, "default_threshold": 0.8, "default_hysteresis": 0.15},
+    {"id": "glove.right.ay", "label": "右手 加速度Y", "category": "glove_right", "unit": "g", "min": -4.0, "max": 4.0, "step": 0.1, "default_threshold": 0.8, "default_hysteresis": 0.15},
+    {"id": "glove.right.az", "label": "右手 加速度Z", "category": "glove_right", "unit": "g", "min": -4.0, "max": 4.0, "step": 0.1, "default_threshold": 0.8, "default_hysteresis": 0.15},
+    {"id": "glove.right.accel_mag", "label": "右手 振り強度 (合成G)", "category": "glove_right", "unit": "g", "min": 0.0, "max": 6.0, "step": 0.1, "default_threshold": 2.0, "default_hysteresis": 0.3},
+    {"id": "glove.right.gx", "label": "右手 ジャイロX", "category": "glove_right", "unit": "deg/s", "min": -400.0, "max": 400.0, "step": 10.0, "default_threshold": 80.0, "default_hysteresis": 15.0},
+    {"id": "glove.right.gy", "label": "右手 ジャイロY", "category": "glove_right", "unit": "deg/s", "min": -400.0, "max": 400.0, "step": 10.0, "default_threshold": 80.0, "default_hysteresis": 15.0},
+    {"id": "glove.right.gz", "label": "右手 ジャイロZ", "category": "glove_right", "unit": "deg/s", "min": -400.0, "max": 400.0, "step": 10.0, "default_threshold": 80.0, "default_hysteresis": 15.0},
+    {"id": "glove.right.gyro_mag", "label": "右手 回転速度 (合成)", "category": "glove_right", "unit": "deg/s", "min": 0.0, "max": 600.0, "step": 10.0, "default_threshold": 150.0, "default_hysteresis": 25.0},
+    # Left Glove (UDP 9001)
+    {"id": "glove.left.connected", "label": "左手 接続", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "glove.left.thumb", "label": "左手 親指", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.left.index", "label": "左手 人差し指", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.left.middle", "label": "左手 中指", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.left.ring", "label": "左手 薬指", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.left.pinky", "label": "左手 小指", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.left.fist", "label": "左手 握り度 (平均)", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.left.open", "label": "左手 開き度", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
+    {"id": "glove.left.shot", "label": "左手 射撃トリガー", "category": "glove_left", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "glove.left.ax", "label": "左手 加速度X", "category": "glove_left", "unit": "g", "min": -4.0, "max": 4.0, "step": 0.1, "default_threshold": 0.8, "default_hysteresis": 0.15},
+    {"id": "glove.left.ay", "label": "左手 加速度Y", "category": "glove_left", "unit": "g", "min": -4.0, "max": 4.0, "step": 0.1, "default_threshold": 0.8, "default_hysteresis": 0.15},
+    {"id": "glove.left.az", "label": "左手 加速度Z", "category": "glove_left", "unit": "g", "min": -4.0, "max": 4.0, "step": 0.1, "default_threshold": 0.8, "default_hysteresis": 0.15},
+    {"id": "glove.left.accel_mag", "label": "左手 振り強度 (合成G)", "category": "glove_left", "unit": "g", "min": 0.0, "max": 6.0, "step": 0.1, "default_threshold": 2.0, "default_hysteresis": 0.3},
+    {"id": "glove.left.gx", "label": "左手 ジャイロX", "category": "glove_left", "unit": "deg/s", "min": -400.0, "max": 400.0, "step": 10.0, "default_threshold": 80.0, "default_hysteresis": 15.0},
+    {"id": "glove.left.gy", "label": "左手 ジャイロY", "category": "glove_left", "unit": "deg/s", "min": -400.0, "max": 400.0, "step": 10.0, "default_threshold": 80.0, "default_hysteresis": 15.0},
+    {"id": "glove.left.gz", "label": "左手 ジャイロZ", "category": "glove_left", "unit": "deg/s", "min": -400.0, "max": 400.0, "step": 10.0, "default_threshold": 80.0, "default_hysteresis": 15.0},
+    {"id": "glove.left.gyro_mag", "label": "左手 回転速度 (合成)", "category": "glove_left", "unit": "deg/s", "min": 0.0, "max": 600.0, "step": 10.0, "default_threshold": 150.0, "default_hysteresis": 25.0},
+)
+
+CHANNEL_SPEC_MAP: dict[str, dict[str, Any]] = {spec["id"]: spec for spec in CHANNEL_SPECS}
+
+MOUSE_BUTTON_OUTPUTS: tuple[str, ...] = (
+    "mouse_left",
+    "mouse_right",
+    "mouse_middle",
+    "mouse_side",
+    "mouse_extra",
+)
+
+WHEEL_OUTPUTS: tuple[str, ...] = ("wheel_up", "wheel_down")
+
+KEYBOARD_SPECIAL_OUTPUTS: tuple[str, ...] = (
+    "space",
+    "enter",
+    "esc",
+    "tab",
+    "shift",
+    "lshift",
+    "rshift",
+    "ctrl",
+    "lctrl",
+    "rctrl",
+    "alt",
+    "lalt",
+    "ralt",
+    "up",
+    "down",
+    "left",
+    "right",
+    "backspace",
+    "delete",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+)
+
+ALL_OUTPUT_NAMES: tuple[str, ...] = (
+    MOUSE_BUTTON_OUTPUTS
+    + WHEEL_OUTPUTS
+    + KEYBOARD_SPECIAL_OUTPUTS
+    + tuple("abcdefghijklmnopqrstuvwxyz")
+    + tuple("0123456789")
+    + tuple(f"f{i}" for i in range(1, 13))
+)
+
+VALID_OPS: frozenset[str] = frozenset({">=", "<=", "between", "outside"})
+VALID_AXIS_TARGETS: frozenset[str] = frozenset({"mouse_x", "mouse_y", "mouse_wheel"})
+
+
+# ---------------------------------------------------------------------------
+# Glove Data Model & UDP Receiver (Port 9001)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class GloveFrame:
+    side: str
+    seq: int
+    thumb: float
+    index: float
+    middle: float
+    ring: float
+    pinky: float
+    imu_ok: bool
+    ax: float
+    ay: float
+    az: float
+    accel_mag: float
+    gx: float
+    gy: float
+    gz: float
+    gyro_mag: float
+    shot: bool
+    motor: int
+    received_at: float
+
+    @classmethod
+    def from_dict(cls, obj: dict[str, Any], received_at: Optional[float] = None) -> "GloveFrame":
+        fingers = obj.get("fingers") or {}
+        imu = obj.get("imu") or {}
+        ax = float(imu.get("ax", 0.0))
+        ay = float(imu.get("ay", 0.0))
+        az = float(imu.get("az", 0.0))
+        gx = float(imu.get("gx", 0.0))
+        gy = float(imu.get("gy", 0.0))
+        gz = float(imu.get("gz", 0.0))
+        accel_mag = float(imu.get("accel_mag", math.sqrt(ax * ax + ay * ay + az * az)))
+        gyro_mag = float(imu.get("gyro_mag", math.sqrt(gx * gx + gy * gy + gz * gz)))
+        side_raw = str(obj.get("side", "right")).lower()
+        side = "left" if side_raw == "left" else "right"
+        return cls(
+            side=side,
+            seq=int(obj.get("seq", 0)),
+            thumb=float(fingers.get("thumb", 0.0)),
+            index=float(fingers.get("index", 0.0)),
+            middle=float(fingers.get("middle", 0.0)),
+            ring=float(fingers.get("ring", 0.0)),
+            pinky=float(fingers.get("pinky", 0.0)),
+            imu_ok=bool(imu.get("ok", False)),
+            ax=ax,
+            ay=ay,
+            az=az,
+            accel_mag=accel_mag,
+            gx=gx,
+            gy=gy,
+            gz=gz,
+            gyro_mag=gyro_mag,
+            shot=bool(obj.get("shot", False)),
+            motor=int(obj.get("motor", 0)),
+            received_at=time.monotonic() if received_at is None else received_at,
+        )
+
+
+class GloveUdpReceiver:
+    """Background UDP JSON receiver for left/right BLE glove bridge packets."""
+
+    def __init__(
+        self,
+        host: str = "0.0.0.0",
+        port: int = 9001,
+        on_frame: Optional[Callable[[GloveFrame], None]] = None,
+    ) -> None:
+        self.host = host
+        self.port = port
+        self.on_frame = on_frame
+
+        self._sock: Optional[socket.socket] = None
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._frames: dict[str, GloveFrame] = {}
+        self._shot_until: dict[str, float] = {"right": 0.0, "left": 0.0}
+        self._packet_count = 0
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind((self.host, self.port))
+        self._sock.settimeout(0.25)
+        self._thread = threading.Thread(target=self._run, name="GloveUdpReceiver", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+
+    def _run(self) -> None:
+        assert self._sock is not None
+        while not self._stop.is_set():
+            try:
+                raw, _addr = self._sock.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+            try:
+                obj = json.loads(raw.decode("utf-8"))
+                now = time.monotonic()
+                frame = GloveFrame.from_dict(obj, received_at=now)
+            except Exception:
+                continue
+
+            with self._lock:
+                self._frames[frame.side] = frame
+                if frame.shot:
+                    self._shot_until[frame.side] = now + 0.12
+                self._packet_count += 1
+
+            if self.on_frame is not None:
+                try:
+                    self.on_frame(frame)
+                except Exception:
+                    pass
+
+    def latest(
+        self,
+        side: str,
+        max_age_sec: Optional[float] = 0.5,
+        now: Optional[float] = None,
+    ) -> tuple[Optional[GloveFrame], bool]:
+        """Return (latest_frame_or_None, shot_latched)."""
+        ts = time.monotonic() if now is None else now
+        with self._lock:
+            frame = self._frames.get(side)
+            shot_latched = ts <= self._shot_until.get(side, 0.0)
+        if frame is None:
+            return None, False
+        if max_age_sec is not None and (ts - frame.received_at) > max_age_sec:
+            return None, False
+        return frame, shot_latched
+
+    @property
+    def packet_count(self) -> int:
+        with self._lock:
+            return self._packet_count
+
+
+# ---------------------------------------------------------------------------
+# Unified Sensor Snapshot
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class SensorSnapshot:
+    """Flat channel view built from iPhone MotionFrame + left/right GloveFrames."""
+
+    values: dict[str, float]
+    face_ok: bool = False
+    led_ok: bool = False
+    glove_right_ok: bool = False
+    glove_left_ok: bool = False
+    iphone_fps: float = 0.0
+
+    def is_channel_available(self, channel: str) -> bool:
+        if channel == "face.detected":
+            return True
+        if channel == "led.present":
+            return True
+        if channel == "glove.right.connected":
+            return True
+        if channel == "glove.left.connected":
+            return True
+        if channel.startswith("face."):
+            return self.face_ok
+        if channel.startswith("led."):
+            return self.led_ok
+        if channel.startswith("glove.right."):
+            return self.glove_right_ok
+        if channel.startswith("glove.left."):
+            return self.glove_left_ok
+        return channel in self.values
+
+
+def build_snapshot(
+    motion_frame: Optional[MotionFrame] = None,
+    glove_right: Optional[GloveFrame] = None,
+    glove_left: Optional[GloveFrame] = None,
+    right_shot_latched: bool = False,
+    left_shot_latched: bool = False,
+    overrides: Optional[dict[str, float]] = None,
+) -> SensorSnapshot:
+    """Assemble a SensorSnapshot from latest live frames (plus optional test overrides)."""
+    vals: dict[str, float] = {spec["id"]: 0.0 for spec in CHANNEL_SPECS}
+    vals["face.x"] = 0.5
+    vals["face.y"] = 0.5
+    vals["led.x"] = 0.5
+    vals["led.y"] = 0.5
+
+    face_ok = False
+    led_ok = False
+    iphone_fps = 0.0
+
+    if motion_frame is not None:
+        iphone_fps = float(motion_frame.camera_fps)
+        f = motion_frame.face
+        face_ok = bool(f.detected)
+        vals["face.detected"] = 1.0 if face_ok else 0.0
+        if face_ok:
+            vals["face.yaw"] = float(f.yaw)
+            vals["face.pitch"] = float(f.pitch)
+            vals["face.roll"] = float(f.roll)
+            vals["face.x"] = float(f.x)
+            vals["face.y"] = float(f.y)
+            vals["face.size"] = float(f.size)
+
+        led_hand = motion_frame.hand("led_green")
+        if led_hand is None and motion_frame.hands:
+            led_hand = motion_frame.hands[0]
+        if led_hand is not None:
+            led_ok = True
+            vals["led.present"] = 1.0
+            vals["led.x"] = float(led_hand.x)
+            vals["led.y"] = float(led_hand.y)
+            vals["led.size"] = float(led_hand.size)
+
+    glove_right_ok = glove_right is not None
+    if glove_right is not None:
+        _populate_glove_channels(vals, "right", glove_right, right_shot_latched)
+
+    glove_left_ok = glove_left is not None
+    if glove_left is not None:
+        _populate_glove_channels(vals, "left", glove_left, left_shot_latched)
+
+    # Optional manual overrides (for Web UI live simulator & automated tests)
+    if overrides:
+        for ch, raw_v in overrides.items():
+            v = float(raw_v)
+            vals[ch] = v
+            if ch.startswith("face.") and ch != "face.detected":
+                face_ok = True
+                vals["face.detected"] = 1.0
+            elif ch == "face.detected":
+                face_ok = v >= 0.5
+            elif ch.startswith("led.") and ch != "led.present":
+                led_ok = True
+                vals["led.present"] = 1.0
+            elif ch == "led.present":
+                led_ok = v >= 0.5
+            elif ch.startswith("glove.right.") and ch != "glove.right.connected":
+                glove_right_ok = True
+                vals["glove.right.connected"] = 1.0
+            elif ch == "glove.right.connected":
+                glove_right_ok = v >= 0.5
+            elif ch.startswith("glove.left.") and ch != "glove.left.connected":
+                glove_left_ok = True
+                vals["glove.left.connected"] = 1.0
+            elif ch == "glove.left.connected":
+                glove_left_ok = v >= 0.5
+
+        # Recompute derived fist/open if individual fingers were overridden
+        for side in ("right", "left"):
+            if any(f"glove.{side}.{fn}" in overrides for fn in ("thumb", "index", "middle", "ring", "pinky")):
+                avg = sum(vals[f"glove.{side}.{fn}"] for fn in ("thumb", "index", "middle", "ring", "pinky")) / 5.0
+                if f"glove.{side}.fist" not in overrides:
+                    vals[f"glove.{side}.fist"] = round(avg, 3)
+                if f"glove.{side}.open" not in overrides:
+                    vals[f"glove.{side}.open"] = round(max(0.0, 1.0 - avg), 3)
+
+    return SensorSnapshot(
+        values=vals,
+        face_ok=face_ok,
+        led_ok=led_ok,
+        glove_right_ok=glove_right_ok,
+        glove_left_ok=glove_left_ok,
+        iphone_fps=iphone_fps,
+    )
+
+
+def _populate_glove_channels(
+    vals: dict[str, float], side: str, g: GloveFrame, shot_latched: bool
+) -> None:
+    prefix = f"glove.{side}."
+    vals[prefix + "connected"] = 1.0
+    vals[prefix + "thumb"] = g.thumb
+    vals[prefix + "index"] = g.index
+    vals[prefix + "middle"] = g.middle
+    vals[prefix + "ring"] = g.ring
+    vals[prefix + "pinky"] = g.pinky
+    fist = (g.thumb + g.index + g.middle + g.ring + g.pinky) / 5.0
+    vals[prefix + "fist"] = round(fist, 3)
+    vals[prefix + "open"] = round(max(0.0, 1.0 - fist), 3)
+    vals[prefix + "shot"] = 1.0 if (g.shot or shot_latched) else 0.0
+    vals[prefix + "ax"] = g.ax
+    vals[prefix + "ay"] = g.ay
+    vals[prefix + "az"] = g.az
+    vals[prefix + "accel_mag"] = g.accel_mag
+    vals[prefix + "gx"] = g.gx
+    vals[prefix + "gy"] = g.gy
+    vals[prefix + "gz"] = g.gz
+    vals[prefix + "gyro_mag"] = g.gyro_mag
+
+
+# ---------------------------------------------------------------------------
+# Output Backends (Keyboard + Mouse + Wheel)
+# ---------------------------------------------------------------------------
+
+
+class InputBackend(Protocol):
+    def press(self, code: str) -> None: ...
+    def release(self, code: str) -> None: ...
+    def move_mouse(self, dx: int, dy: int) -> None: ...
+    def scroll_wheel(self, delta: int) -> None: ...
+    def release_all(self) -> None: ...
+    def close(self) -> None: ...
+
+
+class DryRunInputBackend:
+    """In-memory backend that records pressed keys/buttons, mouse deltas, and recent events."""
+
+    def __init__(self, max_events: int = 80) -> None:
+        self.pressed: set[str] = set()
+        self.events: deque[dict[str, Any]] = deque(maxlen=max_events)
+        self.mouse_dx_total: int = 0
+        self.mouse_dy_total: int = 0
+        self.wheel_total: int = 0
+        self.last_mouse_dx: int = 0
+        self.last_mouse_dy: int = 0
+
+    def _record(self, kind: str, detail: str) -> None:
+        self.events.append({"ts": round(time.time(), 3), "kind": kind, "detail": detail})
+
+    def press(self, code: str) -> None:
+        if code == "wheel_up":
+            self.scroll_wheel(1)
+            return
+        if code == "wheel_down":
+            self.scroll_wheel(-1)
+            return
+        if code not in self.pressed:
+            self.pressed.add(code)
+            self._record("down", code)
+
+    def release(self, code: str) -> None:
+        if code in WHEEL_OUTPUTS:
+            return
+        if code in self.pressed:
+            self.pressed.discard(code)
+            self._record("up", code)
+
+    def move_mouse(self, dx: int, dy: int) -> None:
+        self.last_mouse_dx = dx
+        self.last_mouse_dy = dy
+        if dx != 0 or dy != 0:
+            self.mouse_dx_total += dx
+            self.mouse_dy_total += dy
+
+    def scroll_wheel(self, delta: int) -> None:
+        if delta != 0:
+            self.wheel_total += delta
+            self._record("wheel", f"{delta:+d}")
+
+    def release_all(self) -> None:
+        for code in sorted(self.pressed):
+            self.release(code)
+        self.last_mouse_dx = 0
+        self.last_mouse_dy = 0
+
+    def close(self) -> None:
+        self.release_all()
+
+
+class UInputMouseKeyboardBackend:
+    """
+    Kernel-level Linux /dev/uinput backend with separate virtual Keyboard and Mouse devices.
+    Splitting keyboard and mouse ensures libinput / KDE Plasma Wayland recognizes both reliably.
+    """
+
+    def __init__(self) -> None:
+        try:
+            from evdev import UInput, ecodes  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError(
+                "python-evdev がインストールされていません。"
+                "Arch Linux では `sudo pacman -S python-evdev` を実行してください。"
+            ) from exc
+
+        self._ecodes = ecodes
+        self._key_map = self._build_key_map(ecodes)
+        self._mouse_btn_map = {
+            "mouse_left": ecodes.BTN_LEFT,
+            "mouse_right": ecodes.BTN_RIGHT,
+            "mouse_middle": ecodes.BTN_MIDDLE,
+            "mouse_side": ecodes.BTN_SIDE,
+            "mouse_extra": ecodes.BTN_EXTRA,
+        }
+
+        self._kbd_ui = UInput(
+            {ecodes.EV_KEY: sorted(set(self._key_map.values()))},
+            name="MocapStreamer Virtual Keyboard",
+        )
+        self._mouse_ui = UInput(
+            {
+                ecodes.EV_KEY: sorted(set(self._mouse_btn_map.values())),
+                ecodes.EV_REL: [ecodes.REL_X, ecodes.REL_Y, ecodes.REL_WHEEL],
+            },
+            name="MocapStreamer Virtual Mouse",
+        )
+        self.pressed: set[str] = set()
+        self.events: deque[dict[str, Any]] = deque(maxlen=80)
+        self.last_mouse_dx: int = 0
+        self.last_mouse_dy: int = 0
+        self.mouse_dx_total: int = 0
+        self.mouse_dy_total: int = 0
+        self.wheel_total: int = 0
+
+    @staticmethod
+    def _build_key_map(ecodes: Any) -> dict[str, int]:
+        mapping: dict[str, int] = {
+            "space": ecodes.KEY_SPACE,
+            "enter": ecodes.KEY_ENTER,
+            "return": ecodes.KEY_ENTER,
+            "esc": ecodes.KEY_ESC,
+            "escape": ecodes.KEY_ESC,
+            "tab": ecodes.KEY_TAB,
+            "shift": ecodes.KEY_LEFTSHIFT,
+            "lshift": ecodes.KEY_LEFTSHIFT,
+            "rshift": ecodes.KEY_RIGHTSHIFT,
+            "ctrl": ecodes.KEY_LEFTCTRL,
+            "lctrl": ecodes.KEY_LEFTCTRL,
+            "rctrl": ecodes.KEY_RIGHTCTRL,
+            "alt": ecodes.KEY_LEFTALT,
+            "lalt": ecodes.KEY_LEFTALT,
+            "ralt": ecodes.KEY_RIGHTALT,
+            "up": ecodes.KEY_UP,
+            "down": ecodes.KEY_DOWN,
+            "left": ecodes.KEY_LEFT,
+            "right": ecodes.KEY_RIGHT,
+            "backspace": ecodes.KEY_BACKSPACE,
+            "delete": ecodes.KEY_DELETE,
+            "home": ecodes.KEY_HOME,
+            "end": ecodes.KEY_END,
+            "pageup": ecodes.KEY_PAGEUP,
+            "pagedown": ecodes.KEY_PAGEDOWN,
+        }
+        for ch in "abcdefghijklmnopqrstuvwxyz":
+            mapping[ch] = getattr(ecodes, f"KEY_{ch.upper()}")
+        for digit in "0123456789":
+            mapping[digit] = getattr(ecodes, f"KEY_{digit}")
+        for num in range(1, 13):
+            mapping[f"f{num}"] = getattr(ecodes, f"KEY_F{num}")
+        return mapping
+
+    def _record(self, kind: str, detail: str) -> None:
+        self.events.append({"ts": round(time.time(), 3), "kind": kind, "detail": detail})
+
+    def press(self, code: str) -> None:
+        lower = code.lower()
+        if lower == "wheel_up":
+            self.scroll_wheel(1)
+            return
+        if lower == "wheel_down":
+            self.scroll_wheel(-1)
+            return
+        if lower in self.pressed:
+            return
+        if lower in self._mouse_btn_map:
+            self.pressed.add(lower)
+            self._mouse_ui.write(self._ecodes.EV_KEY, self._mouse_btn_map[lower], 1)
+            self._mouse_ui.syn()
+            self._record("down", lower)
+            return
+        if lower in self._key_map:
+            self.pressed.add(lower)
+            self._kbd_ui.write(self._ecodes.EV_KEY, self._key_map[lower], 1)
+            self._kbd_ui.syn()
+            self._record("down", lower)
+            return
+        raise ValueError(f"Unsupported output key/button: {code!r}")
+
+    def release(self, code: str) -> None:
+        lower = code.lower()
+        if lower in WHEEL_OUTPUTS or lower not in self.pressed:
+            return
+        self.pressed.discard(lower)
+        if lower in self._mouse_btn_map:
+            self._mouse_ui.write(self._ecodes.EV_KEY, self._mouse_btn_map[lower], 0)
+            self._mouse_ui.syn()
+            self._record("up", lower)
+        elif lower in self._key_map:
+            self._kbd_ui.write(self._ecodes.EV_KEY, self._key_map[lower], 0)
+            self._kbd_ui.syn()
+            self._record("up", lower)
+
+    def move_mouse(self, dx: int, dy: int) -> None:
+        self.last_mouse_dx = dx
+        self.last_mouse_dy = dy
+        if dx == 0 and dy == 0:
+            return
+        if dx != 0:
+            self._mouse_ui.write(self._ecodes.EV_REL, self._ecodes.REL_X, dx)
+            self.mouse_dx_total += dx
+        if dy != 0:
+            self._mouse_ui.write(self._ecodes.EV_REL, self._ecodes.REL_Y, dy)
+            self.mouse_dy_total += dy
+        self._mouse_ui.syn()
+
+    def scroll_wheel(self, delta: int) -> None:
+        if delta == 0:
+            return
+        self._mouse_ui.write(self._ecodes.EV_REL, self._ecodes.REL_WHEEL, delta)
+        self._mouse_ui.syn()
+        self.wheel_total += delta
+        self._record("wheel", f"{delta:+d}")
+
+    def release_all(self) -> None:
+        for code in sorted(self.pressed):
+            self.release(code)
+        self.last_mouse_dx = 0
+        self.last_mouse_dy = 0
+
+    def close(self) -> None:
+        self.release_all()
+        self._kbd_ui.close()
+        self._mouse_ui.close()
+
+
+# ---------------------------------------------------------------------------
+# User-Configurable Rule & Profile Models
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Condition:
+    channel: str
+    op: str = ">="
+    value: float = 0.7
+    value_max: Optional[float] = None
+    hysteresis: float = 0.05
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "channel": self.channel,
+            "op": self.op,
+            "value": self.value,
+            "hysteresis": self.hysteresis,
+        }
+        if self.value_max is not None:
+            out["value_max"] = self.value_max
+        return out
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Condition":
+        channel = str(data["channel"])
+        op = str(data.get("op", ">="))
+        if op not in VALID_OPS:
+            raise ValueError(f"Unsupported condition op: {op!r}")
+        value = float(data.get("value", 0.5))
+        vmax_raw = data.get("value_max")
+        value_max = None if vmax_raw is None or vmax_raw == "" else float(vmax_raw)
+        hysteresis = max(0.0, float(data.get("hysteresis", 0.05)))
+        return cls(
+            channel=channel,
+            op=op,
+            value=value,
+            value_max=value_max,
+            hysteresis=hysteresis,
+        )
+
+
+@dataclass(frozen=True)
+class ActionRule:
+    id: str
+    name: str
+    conditions: tuple[Condition, ...]
+    outputs: tuple[str, ...]
+    mode: str = "hold"  # "hold" or "tap"
+    tap_ms: int = 80
+    cooldown_ms: int = 200
+    enabled: bool = True
+    suppresses: tuple[str, ...] = field(default_factory=tuple)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "enabled": self.enabled,
+            "conditions": [c.to_dict() for c in self.conditions],
+            "outputs": list(self.outputs),
+            "mode": self.mode,
+            "tap_ms": self.tap_ms,
+            "cooldown_ms": self.cooldown_ms,
+            "suppresses": list(self.suppresses),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ActionRule":
+        mode = str(data.get("mode", "hold")).lower()
+        if mode not in ("hold", "tap"):
+            raise ValueError(f"Unsupported rule mode: {mode!r}")
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            enabled=bool(data.get("enabled", True)),
+            conditions=tuple(Condition.from_dict(c) for c in (data.get("conditions") or [])),
+            outputs=tuple(str(o).lower() for o in (data.get("outputs") or []) if str(o).strip()),
+            mode=mode,
+            tap_ms=max(10, int(data.get("tap_ms", 80))),
+            cooldown_ms=max(0, int(data.get("cooldown_ms", 200))),
+            suppresses=tuple(str(s) for s in (data.get("suppresses") or [])),
+        )
+
+
+@dataclass(frozen=True)
+class AxisRule:
+    id: str
+    name: str
+    channel: str
+    target: str = "mouse_x"  # "mouse_x", "mouse_y", "mouse_wheel"
+    center: float = 0.0
+    deadzone: float = 5.0
+    sensitivity: float = 20.0
+    curve: float = 1.2
+    max_speed: float = 1200.0
+    invert: bool = False
+    enabled: bool = True
+    conditions: tuple[Condition, ...] = field(default_factory=tuple)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "enabled": self.enabled,
+            "channel": self.channel,
+            "target": self.target,
+            "center": self.center,
+            "deadzone": self.deadzone,
+            "sensitivity": self.sensitivity,
+            "curve": self.curve,
+            "max_speed": self.max_speed,
+            "invert": self.invert,
+            "conditions": [c.to_dict() for c in self.conditions],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "AxisRule":
+        target = str(data.get("target", "mouse_x")).lower()
+        if target not in VALID_AXIS_TARGETS:
+            raise ValueError(f"Unsupported axis target: {target!r}")
+        return cls(
+            id=str(data["id"]),
+            name=str(data.get("name") or data["id"]),
+            enabled=bool(data.get("enabled", True)),
+            channel=str(data["channel"]),
+            target=target,
+            center=float(data.get("center", 0.0)),
+            deadzone=max(0.0, float(data.get("deadzone", 5.0))),
+            sensitivity=max(0.0, float(data.get("sensitivity", 20.0))),
+            curve=max(0.2, min(4.0, float(data.get("curve", 1.2)))),
+            max_speed=max(1.0, float(data.get("max_speed", 1200.0))),
+            invert=bool(data.get("invert", False)),
+            conditions=tuple(Condition.from_dict(c) for c in (data.get("conditions") or [])),
+        )
+
+
+@dataclass(frozen=True)
+class MapperProfile:
+    name: str
+    action_rules: tuple[ActionRule, ...] = field(default_factory=tuple)
+    axis_rules: tuple[AxisRule, ...] = field(default_factory=tuple)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": 2,
+            "name": self.name,
+            "action_rules": [r.to_dict() for r in self.action_rules],
+            "axis_rules": [a.to_dict() for a in self.axis_rules],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "MapperProfile":
+        return cls(
+            name=str(data.get("name", "Untitled Profile")),
+            action_rules=tuple(ActionRule.from_dict(r) for r in (data.get("action_rules") or [])),
+            axis_rules=tuple(AxisRule.from_dict(a) for a in (data.get("axis_rules") or [])),
+        )
+
+    @classmethod
+    def from_json_file(cls, path: str | Path) -> "MapperProfile":
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls.from_dict(data)
+
+    def save_json_file(self, path: str | Path) -> None:
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(self.to_dict(), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Evaluation Logic & Unified Mapper Engine
+# ---------------------------------------------------------------------------
+
+
+def evaluate_condition(
+    cond: Condition, snapshot: SensorSnapshot, currently_active: bool
+) -> bool:
+    """Evaluate a single numeric condition with hysteresis against a SensorSnapshot."""
+    if not snapshot.is_channel_available(cond.channel):
+        return False
+
+    val = snapshot.values.get(cond.channel)
+    if val is None:
+        return False
+
+    h = cond.hysteresis
+    if cond.op == ">=":
+        threshold = (cond.value - h) if currently_active else cond.value
+        return val >= threshold
+    if cond.op == "<=":
+        threshold = (cond.value + h) if currently_active else cond.value
+        return val <= threshold
+    if cond.op == "between":
+        hi = cond.value if cond.value_max is None else cond.value_max
+        lo, hi = (cond.value, hi) if cond.value <= hi else (hi, cond.value)
+        if currently_active:
+            return (lo - h) <= val <= (hi + h)
+        return lo <= val <= hi
+    if cond.op == "outside":
+        hi = cond.value if cond.value_max is None else cond.value_max
+        lo, hi = (cond.value, hi) if cond.value <= hi else (hi, cond.value)
+        if currently_active:
+            return val <= (lo + h) or val >= (hi - h)
+        return val <= lo or val >= hi
+
+    return False
+
+
+def compute_axis_velocity(rule: AxisRule, value: float) -> float:
+    """Compute signed output speed (units/sec) from a sensor channel value."""
+    offset = value - rule.center
+    mag = abs(offset)
+    if mag <= rule.deadzone:
+        return 0.0
+
+    effective = mag - rule.deadzone
+    speed = (effective ** rule.curve) * rule.sensitivity
+    speed = min(speed, rule.max_speed)
+    sign = 1.0 if offset >= 0.0 else -1.0
+    if rule.invert:
+        sign = -sign
+    return sign * speed
+
+
+class UnifiedMapperEngine:
+    """Evaluates ActionRules and AxisRules on every tick and drives an InputBackend."""
+
+    def __init__(self, profile: MapperProfile, backend: InputBackend) -> None:
+        self._lock = threading.RLock()
+        self.profile = profile
+        self.backend = backend
+
+        self._cond_states: dict[tuple[str, int], bool] = {}
+        self._rule_active: dict[str, bool] = {}
+        self._axis_active: dict[str, bool] = {}
+        self._last_tap_at: dict[str, float] = {}
+        self._tap_release_at: dict[tuple[str, str], float] = {}
+        self._held_outputs: set[str] = set()
+        self._axis_accum: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
+        self._last_tick: Optional[float] = None
+        self._active_rule_ids: set[str] = set()
+        self._active_axis_ids: set[str] = set()
+
+    def set_profile(self, profile: MapperProfile) -> None:
+        with self._lock:
+            self.release_all()
+            self.profile = profile
+            self._cond_states.clear()
+            self._rule_active.clear()
+            self._axis_active.clear()
+            self._last_tap_at.clear()
+            self._axis_accum = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
+
+    def set_backend(self, backend: InputBackend) -> None:
+        with self._lock:
+            old = self.backend
+            self.release_all()
+            self.backend = backend
+            try:
+                old.close()
+            except Exception:
+                pass
+
+    def release_all(self) -> None:
+        with self._lock:
+            self.backend.release_all()
+            self._held_outputs.clear()
+            self._tap_release_at.clear()
+            self._active_rule_ids.clear()
+            self._active_axis_ids.clear()
+
+    def status_snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            events = list(getattr(self.backend, "events", ()))[-25:]
+            return {
+                "pressed": sorted(self._held_outputs),
+                "active_rules": sorted(self._active_rule_ids),
+                "active_axes": sorted(self._active_axis_ids),
+                "last_mouse_dx": int(getattr(self.backend, "last_mouse_dx", 0)),
+                "last_mouse_dy": int(getattr(self.backend, "last_mouse_dy", 0)),
+                "mouse_dx_total": int(getattr(self.backend, "mouse_dx_total", 0)),
+                "mouse_dy_total": int(getattr(self.backend, "mouse_dy_total", 0)),
+                "wheel_total": int(getattr(self.backend, "wheel_total", 0)),
+                "events": events,
+            }
+
+    def update(self, snapshot: SensorSnapshot, now: Optional[float] = None) -> dict[str, Any]:
+        """Advance engine by one tick using the latest SensorSnapshot."""
+        ts = time.monotonic() if now is None else now
+        with self._lock:
+            dt = 0.0167 if self._last_tick is None else max(0.0, min(0.1, ts - self._last_tick))
+            self._last_tick = ts
+
+            # 1. Evaluate ActionRule conditions
+            matched: dict[str, bool] = {}
+            suppressed: set[str] = set()
+            for rule in self.profile.action_rules:
+                if not rule.enabled or not rule.conditions or not rule.outputs:
+                    matched[rule.id] = False
+                    continue
+                all_ok = True
+                for idx, cond in enumerate(rule.conditions):
+                    key = (f"act:{rule.id}", idx)
+                    prev = self._cond_states.get(key, False)
+                    cur = evaluate_condition(cond, snapshot, prev)
+                    self._cond_states[key] = cur
+                    if not cur:
+                        all_ok = False
+                matched[rule.id] = all_ok
+                if all_ok:
+                    suppressed.update(rule.suppresses)
+
+            # 2. Compute desired held keys/buttons & tap pulses
+            desired_outputs: set[str] = set()
+            active_rules: set[str] = set()
+            wheel_clicks = 0
+
+            for rule in self.profile.action_rules:
+                was_active = self._rule_active.get(rule.id, False)
+                now_active = matched.get(rule.id, False) and (rule.id not in suppressed)
+                self._rule_active[rule.id] = now_active
+                if now_active:
+                    active_rules.add(rule.id)
+
+                if rule.mode == "hold":
+                    if now_active:
+                        for out in rule.outputs:
+                            if out == "wheel_up":
+                                if not was_active:
+                                    wheel_clicks += 1
+                            elif out == "wheel_down":
+                                if not was_active:
+                                    wheel_clicks -= 1
+                            else:
+                                desired_outputs.add(out)
+                elif rule.mode == "tap":
+                    if now_active and not was_active:
+                        last_tap = self._last_tap_at.get(rule.id, -1e9)
+                        if (ts - last_tap) * 1000.0 >= rule.cooldown_ms:
+                            self._last_tap_at[rule.id] = ts
+                            release_at = ts + rule.tap_ms / 1000.0
+                            for out in rule.outputs:
+                                if out == "wheel_up":
+                                    wheel_clicks += 1
+                                elif out == "wheel_down":
+                                    wheel_clicks -= 1
+                                else:
+                                    self._tap_release_at[(rule.id, out)] = release_at
+
+            expired = []
+            for token, release_at in self._tap_release_at.items():
+                if ts < release_at:
+                    desired_outputs.add(token[1])
+                else:
+                    expired.append(token)
+            for token in expired:
+                del self._tap_release_at[token]
+
+            # 3. Emit button/key transitions
+            for out in sorted(self._held_outputs - desired_outputs):
+                self.backend.release(out)
+            for out in sorted(desired_outputs - self._held_outputs):
+                self.backend.press(out)
+            self._held_outputs = desired_outputs
+            self._active_rule_ids = active_rules
+
+            # 4. Evaluate continuous AxisRules (mouse X/Y & wheel)
+            vel: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
+            active_axes: set[str] = set()
+            for axis in self.profile.axis_rules:
+                if not axis.enabled:
+                    self._axis_active[axis.id] = False
+                    continue
+                if not snapshot.is_channel_available(axis.channel):
+                    self._axis_active[axis.id] = False
+                    continue
+
+                gate_ok = True
+                for idx, cond in enumerate(axis.conditions):
+                    key = (f"axis:{axis.id}", idx)
+                    prev = self._cond_states.get(key, False)
+                    cur = evaluate_condition(cond, snapshot, prev)
+                    self._cond_states[key] = cur
+                    if not cur:
+                        gate_ok = False
+                if not gate_ok:
+                    self._axis_active[axis.id] = False
+                    continue
+
+                speed = compute_axis_velocity(axis, snapshot.values.get(axis.channel, 0.0))
+                is_moving = abs(speed) > 1e-6
+                self._axis_active[axis.id] = is_moving
+                if is_moving:
+                    active_axes.add(axis.id)
+                    vel[axis.target] += speed
+
+            self._active_axis_ids = active_axes
+
+            dx = self._consume_axis_delta("mouse_x", vel["mouse_x"], dt)
+            dy = self._consume_axis_delta("mouse_y", vel["mouse_y"], dt)
+            wheel_clicks += self._consume_axis_delta("mouse_wheel", vel["mouse_wheel"], dt)
+
+            self.backend.move_mouse(dx, dy)
+            if wheel_clicks != 0:
+                self.backend.scroll_wheel(wheel_clicks)
+
+            return {
+                "pressed": sorted(self._held_outputs),
+                "active_rules": sorted(self._active_rule_ids),
+                "active_axes": sorted(self._active_axis_ids),
+                "dx": dx,
+                "dy": dy,
+                "wheel": wheel_clicks,
+            }
+
+    def _consume_axis_delta(self, target: str, velocity: float, dt: float) -> int:
+        if abs(velocity) < 1e-6:
+            # Decay fractional residue so stopping feels crisp
+            self._axis_accum[target] = 0.0
+            return 0
+        total = self._axis_accum[target] + velocity * dt
+        whole = int(math.trunc(total))
+        self._axis_accum[target] = total - whole
+        return whole

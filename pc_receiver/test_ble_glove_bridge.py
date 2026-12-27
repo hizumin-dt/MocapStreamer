@@ -9,7 +9,10 @@ import struct
 import unittest
 
 from ble_glove_bridge import (
+    FLAG_IMU_OK,
     FLAG_SHOT,
+    PACKET_IMU_SIZE,
+    PACKET_IMU_STRUCT,
     PACKET_SIZE,
     PACKET_STRUCT,
     UdpForwarder,
@@ -18,11 +21,11 @@ from ble_glove_bridge import (
 
 
 class TestBleGloveBridge(unittest.TestCase):
-    def test_packet_size_fits_default_ble_mtu(self) -> None:
+    def test_packet_sizes(self) -> None:
         self.assertEqual(PACKET_SIZE, 15)
-        self.assertLessEqual(PACKET_SIZE, 20)
+        self.assertEqual(PACKET_IMU_SIZE, 27)
 
-    def test_decode_right_hand_with_shot_and_positive_motor(self) -> None:
+    def test_decode_legacy_15byte_right_hand(self) -> None:
         raw = PACKET_STRUCT.pack(0, 42, 0, 742, 120, 50, 1000, FLAG_SHOT, 220)
         pkt = decode_ble_packet(raw)
         self.assertEqual(pkt["side"], "right")
@@ -37,8 +40,43 @@ class TestBleGloveBridge(unittest.TestCase):
                 "pinky": 1.0,
             },
         )
+        self.assertFalse(pkt["imu"]["ok"])
+        self.assertEqual(pkt["imu"]["accel_mag"], 0.0)
         self.assertTrue(pkt["shot"])
         self.assertEqual(pkt["motor"], 220)
+
+    def test_decode_27byte_imu_packet(self) -> None:
+        raw = PACKET_IMU_STRUCT.pack(
+            1,
+            99,
+            100,
+            850,
+            200,
+            300,
+            400,
+            FLAG_SHOT | FLAG_IMU_OK,
+            -180,
+            0,
+            1000,
+            0,
+            300,   # 30.0 deg/s
+            -400,  # -40.0 deg/s
+            0,
+        )
+        pkt = decode_ble_packet(raw)
+        self.assertEqual(pkt["side"], "left")
+        self.assertEqual(pkt["seq"], 99)
+        self.assertTrue(pkt["shot"])
+        self.assertEqual(pkt["motor"], -180)
+        self.assertTrue(pkt["imu"]["ok"])
+        self.assertEqual(pkt["imu"]["ax"], 0.0)
+        self.assertEqual(pkt["imu"]["ay"], 1.0)
+        self.assertEqual(pkt["imu"]["az"], 0.0)
+        self.assertEqual(pkt["imu"]["accel_mag"], 1.0)
+        self.assertEqual(pkt["imu"]["gx"], 30.0)
+        self.assertEqual(pkt["imu"]["gy"], -40.0)
+        self.assertEqual(pkt["imu"]["gz"], 0.0)
+        self.assertEqual(pkt["imu"]["gyro_mag"], 50.0)
 
     def test_decode_left_hand_negative_motor_and_clamping(self) -> None:
         raw = PACKET_STRUCT.pack(1, 255, 1200, 500, 250, 0, 999, 0, -200)
@@ -62,7 +100,24 @@ class TestBleGloveBridge(unittest.TestCase):
 
         fwd = UdpForwarder("127.0.0.1", port)
         try:
-            ble_raw = struct.pack("<BB5HBh", 0, 7, 100, 800, 200, 300, 400, FLAG_SHOT, 220)
+            ble_raw = struct.pack(
+                "<BB5HBh6h",
+                0,
+                7,
+                100,
+                800,
+                200,
+                300,
+                400,
+                FLAG_SHOT | FLAG_IMU_OK,
+                220,
+                500,
+                0,
+                866,
+                100,
+                -200,
+                300,
+            )
             decoded = decode_ble_packet(ble_raw)
             fwd.send_dict(decoded)
 

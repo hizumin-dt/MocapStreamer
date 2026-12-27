@@ -27,6 +27,13 @@
 #include <Arduino.h>
 #include <ArduinoBLE.h>
 
+// Set to false only if compiling without the "Seeed Arduino LSM6DS3" library
+#define ENABLE_ONBOARD_IMU true
+#if ENABLE_ONBOARD_IMU
+  #include <Wire.h>
+  #include <LSM6DS3.h>
+#endif
+
 // ============================================================================
 // Hand selection (change this before flashing each glove)
 // ============================================================================
@@ -48,16 +55,19 @@
 #endif
 
 // ============================================================================
-// BLE GATT Service & Characteristics (15-byte little-endian binary packet)
-//   Format: <BB5HBh>
-//     [0]     uint8   side   (0=right, 1=left)
-//     [1]     uint8   seq    (wrapping 0..255)
-//     [2..11] uint16  fingers[5] scaled 0..1000 (thumb,index,middle,ring,pinky)
-//     [12]    uint8   flags  (bit0: shot event fired since last BLE packet)
-//     [13..14] int16  motor  (-255..255)
+// BLE GATT Service & Characteristics (27-byte little-endian binary packet)
+//   Format: <BB5HBh6h>
+//     [0]      uint8   side   (0=right, 1=left)
+//     [1]      uint8   seq    (wrapping 0..255)
+//     [2..11]  uint16  fingers[5] scaled 0..1000 (thumb,index,middle,ring,pinky)
+//     [12]     uint8   flags  (bit0: shot event, bit1: imu_ok)
+//     [13..14] int16   motor  (-255..255)
+//     [15..20] int16   accel[3] in milli-g (ax, ay, az * 1000)
+//     [21..26] int16   gyro[3]  in 0.1 deg/s (gx, gy, gz * 10)
 // ============================================================================
-static const uint8_t BLE_PACKET_SIZE = 15;
+static const uint8_t BLE_PACKET_SIZE = 27;
 static const uint8_t BLE_FLAG_SHOT   = 0x01;
+static const uint8_t BLE_FLAG_IMU_OK = 0x02;
 
 static BLEService gloveService("19b10000-e8f2-537e-4f6c-d104768a1214");
 static BLECharacteristic gloveDataChar(
@@ -70,6 +80,12 @@ static BLECharacteristic gloveCmdChar(
   BLEWrite | BLEWriteWithoutResponse,
   32
 );
+
+#if ENABLE_ONBOARD_IMU
+  // XIAO nRF52840 Sense onboard IMU (LSM6DS3TR-C) uses internal I2C (0x6A),
+  // separate from external A4/A5 pins.
+  static LSM6DS3 onboardImu(I2C_MODE, 0x6A);
+#endif
 
 // ============================================================================
 // Pin definitions
@@ -124,6 +140,9 @@ static bool     triggerLatched           = false;
 static bool     pulseActive              = false;
 static bool     pendingBleShot           = false;
 static bool     bleReady                 = false;
+static bool     imuReady                 = false;
+static float    imuAccel[3]              = { 0.0f, 0.0f, 0.0f }; // g
+static float    imuGyro[3]               = { 0.0f, 0.0f, 0.0f }; // deg/s
 static uint32_t pulseEndMs               = 0;
 static uint32_t lastShotMs               = 0;
 static uint32_t seqNum                   = 0;
@@ -442,6 +461,37 @@ static void pollSerial() {
 }
 
 // ============================================================================
+// Onboard IMU (LSM6DS3TR-C) helpers
+// ============================================================================
+static void initImu() {
+#if ENABLE_ONBOARD_IMU
+  if (onboardImu.begin() == 0) {
+    imuReady = true;
+    Serial.println("{\"event\":\"imu_ready\",\"chip\":\"LSM6DS3\"}");
+  } else {
+    imuReady = false;
+    Serial.println("{\"event\":\"imu_error\",\"msg\":\"LSM6DS3.begin() failed\"}");
+  }
+#else
+  imuReady = false;
+#endif
+}
+
+static void sampleImu() {
+#if ENABLE_ONBOARD_IMU
+  if (!imuReady) {
+    return;
+  }
+  imuAccel[0] = onboardImu.readFloatAccelX();
+  imuAccel[1] = onboardImu.readFloatAccelY();
+  imuAccel[2] = onboardImu.readFloatAccelZ();
+  imuGyro[0]  = onboardImu.readFloatGyroX();
+  imuGyro[1]  = onboardImu.readFloatGyroY();
+  imuGyro[2]  = onboardImu.readFloatGyroZ();
+#endif
+}
+
+// ============================================================================
 // JSON packet output
 // ============================================================================
 static void sendPacket() {
@@ -457,6 +507,20 @@ static void sendPacket() {
     Serial.print("\":");
     Serial.print(fingerNorm[i], 3);
   }
+  Serial.print("},\"imu\":{\"ok\":");
+  Serial.print(imuReady ? "true" : "false");
+  Serial.print(",\"ax\":");
+  Serial.print(imuAccel[0], 3);
+  Serial.print(",\"ay\":");
+  Serial.print(imuAccel[1], 3);
+  Serial.print(",\"az\":");
+  Serial.print(imuAccel[2], 3);
+  Serial.print(",\"gx\":");
+  Serial.print(imuGyro[0], 1);
+  Serial.print(",\"gy\":");
+  Serial.print(imuGyro[1], 1);
+  Serial.print(",\"gz\":");
+  Serial.print(imuGyro[2], 1);
   Serial.print("},\"raw\":[");
   for (uint8_t i = 0; i < NUM_FINGERS; ++i) {
     if (i > 0) Serial.print(',');
@@ -470,6 +534,17 @@ static void sendPacket() {
 // ============================================================================
 // BLE transport helpers
 // ============================================================================
+static inline void writeInt16LE(uint8_t* dst, int16_t value) {
+  uint16_t u = static_cast<uint16_t>(value);
+  dst[0] = static_cast<uint8_t>(u & 0xFF);
+  dst[1] = static_cast<uint8_t>((u >> 8) & 0xFF);
+}
+
+static inline int16_t clampScaleInt16(float value, float scale) {
+  float scaled = constrain(value * scale, -32767.0f, 32767.0f);
+  return static_cast<int16_t>(lroundf(scaled));
+}
+
 static void initBle() {
   if (!BLE.begin()) {
     Serial.println("{\"event\":\"ble_error\",\"msg\":\"BLE.begin() failed\"}");
@@ -537,11 +612,18 @@ static void sendBlePacket(uint32_t currentSeq) {
     flags |= BLE_FLAG_SHOT;
     pendingBleShot = false;
   }
+  if (imuReady) {
+    flags |= BLE_FLAG_IMU_OK;
+  }
   pkt[12] = flags;
 
-  int16_t motor = currentMotorSpeed;
-  pkt[13] = static_cast<uint8_t>(motor & 0xFF);
-  pkt[14] = static_cast<uint8_t>((static_cast<uint16_t>(motor) >> 8) & 0xFF);
+  writeInt16LE(&pkt[13], currentMotorSpeed);
+  writeInt16LE(&pkt[15], clampScaleInt16(imuAccel[0], 1000.0f));
+  writeInt16LE(&pkt[17], clampScaleInt16(imuAccel[1], 1000.0f));
+  writeInt16LE(&pkt[19], clampScaleInt16(imuAccel[2], 1000.0f));
+  writeInt16LE(&pkt[21], clampScaleInt16(imuGyro[0], 10.0f));
+  writeInt16LE(&pkt[23], clampScaleInt16(imuGyro[1], 10.0f));
+  writeInt16LE(&pkt[25], clampScaleInt16(imuGyro[2], 10.0f));
 
   gloveDataChar.writeValue(pkt, BLE_PACKET_SIZE);
 }
@@ -570,6 +652,7 @@ void setup() {
   Serial.println("\",\"pins\":\"A0-A4,AIN1=D6,AIN2=D7\"}");
   printCalibration();
 
+  initImu();
   initBle();
 
   lastSendUs = micros();
@@ -587,6 +670,7 @@ void loop() {
   if (static_cast<uint32_t>(nowUs - lastSendUs) >= SEND_INTERVAL_US) {
     lastSendUs = nowUs;
     sampleSensors();
+    sampleImu();
     updateTrigger();
     uint32_t frameSeq = seqNum;
     sendPacket();

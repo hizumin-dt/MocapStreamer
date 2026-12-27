@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import socket
 import struct
 import sys
@@ -35,17 +36,69 @@ DATA_CHAR_UUID = "19b10001-e8f2-537e-4f6c-d104768a1214"
 CMD_CHAR_UUID = "19b10002-e8f2-537e-4f6c-d104768a1214"
 
 PACKET_STRUCT = struct.Struct("<BB5HBh")
-PACKET_SIZE = PACKET_STRUCT.size  # 15 bytes
+PACKET_SIZE = PACKET_STRUCT.size  # 15 bytes (legacy without IMU)
+PACKET_IMU_STRUCT = struct.Struct("<BB5HBh6h")
+PACKET_IMU_SIZE = PACKET_IMU_STRUCT.size  # 27 bytes (with accel + gyro)
 FLAG_SHOT = 0x01
+FLAG_IMU_OK = 0x02
 FINGER_NAMES = ("thumb", "index", "middle", "ring", "pinky")
 
 
 def decode_ble_packet(data: bytes | bytearray) -> dict[str, Any]:
-    """Decode a 15-byte BLE glove notification into a JSON-serializable dict."""
-    if len(data) != PACKET_SIZE:
-        raise ValueError(f"Expected {PACKET_SIZE} bytes, got {len(data)}")
+    """Decode a 15-byte or 27-byte BLE glove notification into a JSON-serializable dict."""
+    if len(data) == PACKET_IMU_SIZE:
+        (
+            side_id,
+            seq,
+            f0,
+            f1,
+            f2,
+            f3,
+            f4,
+            flags,
+            motor,
+            ax_mg,
+            ay_mg,
+            az_mg,
+            gx_d10,
+            gy_d10,
+            gz_d10,
+        ) = PACKET_IMU_STRUCT.unpack(data)
+        ax = round(ax_mg / 1000.0, 3)
+        ay = round(ay_mg / 1000.0, 3)
+        az = round(az_mg / 1000.0, 3)
+        gx = round(gx_d10 / 10.0, 1)
+        gy = round(gy_d10 / 10.0, 1)
+        gz = round(gz_d10 / 10.0, 1)
+        imu = {
+            "ok": bool(flags & FLAG_IMU_OK),
+            "ax": ax,
+            "ay": ay,
+            "az": az,
+            "accel_mag": round(math.sqrt(ax * ax + ay * ay + az * az), 3),
+            "gx": gx,
+            "gy": gy,
+            "gz": gz,
+            "gyro_mag": round(math.sqrt(gx * gx + gy * gy + gz * gz), 1),
+        }
+    elif len(data) == PACKET_SIZE:
+        side_id, seq, f0, f1, f2, f3, f4, flags, motor = PACKET_STRUCT.unpack(data)
+        imu = {
+            "ok": False,
+            "ax": 0.0,
+            "ay": 0.0,
+            "az": 0.0,
+            "accel_mag": 0.0,
+            "gx": 0.0,
+            "gy": 0.0,
+            "gz": 0.0,
+            "gyro_mag": 0.0,
+        }
+    else:
+        raise ValueError(
+            f"Expected {PACKET_SIZE} or {PACKET_IMU_SIZE} bytes, got {len(data)}"
+        )
 
-    side_id, seq, f0, f1, f2, f3, f4, flags, motor = PACKET_STRUCT.unpack(data)
     raw_fingers = (f0, f1, f2, f3, f4)
     fingers = {
         name: round(max(0, min(1000, val)) / 1000.0, 3)
@@ -56,6 +109,7 @@ def decode_ble_packet(data: bytes | bytearray) -> dict[str, Any]:
         "side": "left" if side_id == 1 else "right",
         "seq": int(seq),
         "fingers": fingers,
+        "imu": imu,
         "shot": bool(flags & FLAG_SHOT),
         "motor": int(motor),
     }

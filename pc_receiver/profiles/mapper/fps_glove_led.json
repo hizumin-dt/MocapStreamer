@@ -1,0 +1,200 @@
+{
+  "version": 2,
+  "name": "FPS グローブ＋緑LED＋顔 (サンプル)",
+  "action_rules": [
+    {
+      "id": "fire_index",
+      "name": "右手 人差し指 → 左クリック (射撃)",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.index",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["mouse_left"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 150,
+      "suppresses": []
+    },
+    {
+      "id": "ads_thumb",
+      "name": "右手 親指 → 右クリック (構え / ADS)",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.thumb",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["mouse_right"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 200,
+      "suppresses": []
+    },
+    {
+      "id": "reload_shake",
+      "name": "右手を振る (加速度) → R (リロード)",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.accel_mag",
+          "op": ">=",
+          "value": 2.2,
+          "hysteresis": 0.35
+        }
+      ],
+      "outputs": ["r"],
+      "mode": "tap",
+      "tap_ms": 90,
+      "cooldown_ms": 500,
+      "suppresses": []
+    },
+    {
+      "id": "jump_led_fist",
+      "name": "緑LEDを上 + 右手グー → Space (ジャンプ)",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "led.y",
+          "op": "<=",
+          "value": 0.3,
+          "hysteresis": 0.05
+        },
+        {
+          "channel": "glove.right.fist",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.12
+        }
+      ],
+      "outputs": ["space"],
+      "mode": "tap",
+      "tap_ms": 100,
+      "cooldown_ms": 350,
+      "suppresses": []
+    },
+    {
+      "id": "move_right",
+      "name": "顔 右向き → D",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "face.yaw",
+          "op": ">=",
+          "value": 15.0,
+          "hysteresis": 3.5
+        }
+      ],
+      "outputs": ["d"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 200,
+      "suppresses": []
+    },
+    {
+      "id": "move_left",
+      "name": "顔 左向き → A",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "face.yaw",
+          "op": "<=",
+          "value": -15.0,
+          "hysteresis": 3.5
+        }
+      ],
+      "outputs": ["a"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 200,
+      "suppresses": []
+    },
+    {
+      "id": "move_forward",
+      "name": "顔 上向き → W",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "face.pitch",
+          "op": ">=",
+          "value": 12.0,
+          "hysteresis": 3.0
+        }
+      ],
+      "outputs": ["w"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 200,
+      "suppresses": []
+    },
+    {
+      "id": "move_back",
+      "name": "顔 下向き → S",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "face.pitch",
+          "op": "<=",
+          "value": -12.0,
+          "hysteresis": 3.0
+        }
+      ],
+      "outputs": ["s"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 200,
+      "suppresses": []
+    }
+  ],
+  "axis_rules": [
+    {
+      "id": "aim_led_x",
+      "name": "緑LED 横移動 → マウス左右 (エイムX)",
+      "enabled": true,
+      "channel": "led.x",
+      "target": "mouse_x",
+      "center": 0.5,
+      "deadzone": 0.08,
+      "sensitivity": 1600.0,
+      "curve": 1.4,
+      "max_speed": 1200.0,
+      "invert": false,
+      "conditions": []
+    },
+    {
+      "id": "aim_led_y",
+      "name": "緑LED 縦移動 → マウス上下 (エイムY)",
+      "enabled": true,
+      "channel": "led.y",
+      "target": "mouse_y",
+      "center": 0.5,
+      "deadzone": 0.08,
+      "sensitivity": 1400.0,
+      "curve": 1.4,
+      "max_speed": 1000.0,
+      "invert": false,
+      "conditions": []
+    },
+    {
+      "id": "aim_gyro_x",
+      "name": "右手ジャイロZ → マウス左右 (予備・OFF)",
+      "enabled": false,
+      "channel": "glove.right.gz",
+      "target": "mouse_x",
+      "center": 0.0,
+      "deadzone": 15.0,
+      "sensitivity": 6.0,
+      "curve": 1.1,
+      "max_speed": 1400.0,
+      "invert": true,
+      "conditions": []
+    }
+  ]
+}
