@@ -611,10 +611,10 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
         let minLuma = Int(max(0, min(255, config.ledMinBrightness)))
         let minGreen = Int(max(8, min(200, config.ledGreenThreshold)))
 
-        // Pass 1: Coarse scan (step 2 on half-res chroma plane = 1/16 of full image) to find peak green LED
-        var bestScore = 0
-        var bestUX = -1
-        var bestUY = -1
+        // Pass 1: Coarse scan (step 2 on half-res chroma plane) to find strongest green LED peak
+        var best1Score = 0
+        var best1UX = -1
+        var best1UY = -1
         let step = 2
 
         var uy = 0
@@ -631,10 +631,10 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
                         let yVal = Int(yRow[min(yWidth - 1, ux * 2)])
                         if yVal >= minLuma {
                             let score = greenScore * (yVal + 32)
-                            if score > bestScore {
-                                bestScore = score
-                                bestUX = ux
-                                bestUY = uy
+                            if score > best1Score {
+                                best1Score = score
+                                best1UX = ux
+                                best1UY = uy
                             }
                         }
                     }
@@ -644,85 +644,178 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
             uy += step
         }
 
-        guard bestUX >= 0 && bestUY >= 0 else {
+        guard best1UX >= 0 && best1UY >= 0 else {
             latestHands = []
+            handFilters.removeAll()
             return
         }
 
-        // Pass 2: Local centroid refinement around the peak so stray green reflections never pull the cursor
-        let radius = max(10, min(uvWidth, uvHeight) / 6)
-        let minX = max(0, bestUX - radius)
-        let maxX = min(uvWidth - 1, bestUX + radius)
-        let minY = max(0, bestUY - radius)
-        let maxY = min(uvHeight - 1, bestUY + radius)
+        // Find optional second green LED peak outside an exclusion radius around Peak 1
+        let exclusionRadius = max(14, min(uvWidth, uvHeight) / 8)
+        let exclusionSq = exclusionRadius * exclusionRadius
+        let minSecondScore = max(1, best1Score / 4)
 
-        var sumX = 0.0
-        var sumY = 0.0
-        var sumW = 0.0
-        var matchCount = 0
+        var best2Score = 0
+        var best2UX = -1
+        var best2UY = -1
 
-        for cy in minY...maxY {
-            let yRow = yPtr.advanced(by: min(yHeight - 1, cy * 2) * yStride)
-            let uvRow = uvPtr.advanced(by: cy * uvStride)
-            for cx in minX...maxX {
-                let cb = Int(uvRow[cx * 2])
-                let cr = Int(uvRow[cx * 2 + 1])
-                if cb < 128 && cr < 128 {
-                    let greenScore = (128 - cb) + (128 - cr)
-                    if greenScore >= minGreen {
-                        let yVal = Int(yRow[min(yWidth - 1, cx * 2)])
-                        if yVal >= minLuma {
-                            let w = Double(greenScore * (yVal - minLuma + 16))
-                            sumX += Double(cx) * w
-                            sumY += Double(cy) * w
-                            sumW += w
-                            matchCount += 1
+        uy = 0
+        while uy < uvHeight {
+            let dy = uy - best1UY
+            let dySq = dy * dy
+            let yRow = yPtr.advanced(by: min(yHeight - 1, uy * 2) * yStride)
+            let uvRow = uvPtr.advanced(by: uy * uvStride)
+            var ux = 0
+            while ux < uvWidth {
+                let dx = ux - best1UX
+                if dx * dx + dySq >= exclusionSq {
+                    let cb = Int(uvRow[ux * 2])
+                    let cr = Int(uvRow[ux * 2 + 1])
+                    if cb < 128 && cr < 128 {
+                        let greenScore = (128 - cb) + (128 - cr)
+                        if greenScore >= minGreen {
+                            let yVal = Int(yRow[min(yWidth - 1, ux * 2)])
+                            if yVal >= minLuma {
+                                let score = greenScore * (yVal + 32)
+                                if score >= minSecondScore && score > best2Score {
+                                    best2Score = score
+                                    best2UX = ux
+                                    best2UY = uy
+                                }
+                            }
+                        }
+                    }
+                }
+                ux += step
+            }
+            uy += step
+        }
+
+        let radius = max(10, min(uvWidth, uvHeight) / 7)
+
+        func refineCentroid(peakX: Int, peakY: Int, otherX: Int?, otherY: Int?) -> (normX: Double, normY: Double, size: Double, conf: Double)? {
+            let minX = max(0, peakX - radius)
+            let maxX = min(uvWidth - 1, peakX + radius)
+            let minY = max(0, peakY - radius)
+            let maxY = min(uvHeight - 1, peakY + radius)
+
+            var sumX = 0.0
+            var sumY = 0.0
+            var sumW = 0.0
+            var matchCount = 0
+
+            for cy in minY...maxY {
+                let yRow = yPtr.advanced(by: min(yHeight - 1, cy * 2) * yStride)
+                let uvRow = uvPtr.advanced(by: cy * uvStride)
+                for cx in minX...maxX {
+                    if let ox = otherX, let oy = otherY {
+                        let dSelf = (cx - peakX) * (cx - peakX) + (cy - peakY) * (cy - peakY)
+                        let dOther = (cx - ox) * (cx - ox) + (cy - oy) * (cy - oy)
+                        if dOther < dSelf { continue }
+                    }
+                    let cb = Int(uvRow[cx * 2])
+                    let cr = Int(uvRow[cx * 2 + 1])
+                    if cb < 128 && cr < 128 {
+                        let greenScore = (128 - cb) + (128 - cr)
+                        if greenScore >= minGreen {
+                            let yVal = Int(yRow[min(yWidth - 1, cx * 2)])
+                            if yVal >= minLuma {
+                                let w = Double(greenScore * (yVal - minLuma + 16))
+                                sumX += Double(cx) * w
+                                sumY += Double(cy) * w
+                                sumW += w
+                                matchCount += 1
+                            }
                         }
                     }
                 }
             }
+
+            guard matchCount >= 2, sumW > 0 else {
+                return nil
+            }
+
+            var normX = (sumX / sumW) / Double(uvWidth)
+            var normY = (sumY / sumW) / Double(uvHeight)
+            if mirrorX { normX = 1.0 - normX }
+            if config.swapHandXY { swap(&normX, &normY) }
+            if config.invertHandX { normX = 1.0 - normX }
+            if config.invertHandY { normY = 1.0 - normY }
+
+            let areaFraction = Double(matchCount) / Double(uvWidth * uvHeight)
+            let blobSize = clamp01((areaFraction.squareRoot()) * 4.5)
+            let conf = clamp01(Double(matchCount) / 25.0)
+            return (clamp01(normX), clamp01(normY), blobSize, conf)
         }
 
-        guard matchCount >= 2, sumW > 0 else {
+        let hasPeak2 = (best2UX >= 0 && best2UY >= 0)
+        var detected: [(normX: Double, normY: Double, size: Double, conf: Double)] = []
+        detected.reserveCapacity(2)
+
+        if let p1 = refineCentroid(
+            peakX: best1UX,
+            peakY: best1UY,
+            otherX: hasPeak2 ? best2UX : nil,
+            otherY: hasPeak2 ? best2UY : nil
+        ) {
+            detected.append(p1)
+        }
+        if hasPeak2, let p2 = refineCentroid(
+            peakX: best2UX,
+            peakY: best2UY,
+            otherX: best1UX,
+            otherY: best1UY
+        ) {
+            detected.append(p2)
+        }
+
+        guard !detected.isEmpty else {
             latestHands = []
+            handFilters.removeAll()
             return
         }
 
-        // Normalized top-left coordinates: (0,0) = top-left, (1,1) = bottom-right
-        var normX = (sumX / sumW) / Double(uvWidth)
-        var normY = (sumY / sumW) / Double(uvHeight)
+        detected.sort { $0.normX < $1.normX }
 
-        if mirrorX { normX = 1.0 - normX }
-        if config.swapHandXY { swap(&normX, &normY) }
-        if config.invertHandX { normX = 1.0 - normX }
-        if config.invertHandY { normY = 1.0 - normY }
+        var results: [HandPayload] = []
+        results.reserveCapacity(detected.count)
+        var seenSides = Set<String>()
 
-        // Approximate blob diameter relative to frame (proportional to Z proximity)
-        let areaFraction = Double(matchCount) / Double(uvWidth * uvHeight)
-        let blobSize = clamp01((areaFraction.squareRoot()) * 4.5)
-        let conf = clamp01(Double(matchCount) / 25.0)
+        for (idx, pt) in detected.enumerated() {
+            let sideLabel: String
+            if detected.count == 1 {
+                sideLabel = "led_green"
+            } else {
+                sideLabel = (idx == 0) ? "led_left" : "led_right"
+            }
+            seenSides.insert(sideLabel)
 
-        let sideLabel = "led_green"
-        let rawHand = HandPayload(
-            side: sideLabel,
-            x: clamp01(normX),
-            y: clamp01(normY),
-            wristX: clamp01(normX),
-            wristY: clamp01(normY),
-            size: blobSize,
-            pinch: 0.0,
-            openness: 0.0,
-            conf: conf
-        )
+            let rawHand = HandPayload(
+                side: sideLabel,
+                x: pt.normX,
+                y: pt.normY,
+                wristX: pt.normX,
+                wristY: pt.normY,
+                size: pt.size,
+                pinch: 0.0,
+                openness: 0.0,
+                conf: pt.conf
+            )
 
-        if config.enableSmoothing {
-            var bank = handFilters[sideLabel] ?? HandFilterBank()
-            let filtered = bank.filter(rawHand, timestamp: timestamp)
-            handFilters = [sideLabel: bank]
-            latestHands = [filtered]
-        } else {
-            latestHands = [rawHand]
+            if config.enableSmoothing {
+                var bank = handFilters[sideLabel] ?? HandFilterBank()
+                let filtered = bank.filter(rawHand, timestamp: timestamp)
+                handFilters[sideLabel] = bank
+                results.append(filtered)
+            } else {
+                results.append(rawHand)
+            }
         }
+
+        if handFilters.count > seenSides.count {
+            handFilters = handFilters.filter { seenSides.contains($0.key) }
+        }
+        latestHands = results
     }
 
     private func processHandResults(timestamp: Double, mirrorX: Bool, config: TrackerConfig) {

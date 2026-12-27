@@ -88,12 +88,22 @@ struct TrackingOverlayView: View {
                 context.fill(tipDot, with: .color(.yellow))
             }
 
+            // Draw connecting line when both LEDs are detected
+            let ledHands = hands.filter { $0.side.hasPrefix("led_") }
+            if ledHands.count >= 2 {
+                var linkPath = Path()
+                linkPath.move(to: CGPoint(x: ledHands[0].x * size.width, y: ledHands[0].y * size.height))
+                linkPath.addLine(to: CGPoint(x: ledHands[1].x * size.width, y: ledHands[1].y * size.height))
+                context.stroke(linkPath, with: .color(.yellow.opacity(0.85)), lineWidth: 2)
+            }
+
             // Draw detected LED marker or Vision hand pose
             for hand in hands {
                 let px = hand.x * size.width
                 let py = hand.y * size.height
 
-                if hand.side == "led_green" {
+                if hand.side.hasPrefix("led_") {
+                    let markerColor: Color = hand.side == "led_left" ? .mint : .green
                     let radius = 14.0 + hand.size * 22.0
                     let ring = Path(
                         ellipseIn: CGRect(
@@ -103,17 +113,17 @@ struct TrackingOverlayView: View {
                             height: radius * 2
                         )
                     )
-                    context.stroke(ring, with: .color(.green), lineWidth: 3)
+                    context.stroke(ring, with: .color(markerColor), lineWidth: 3)
 
                     var crosshair = Path()
                     crosshair.move(to: CGPoint(x: px - radius - 8, y: py))
                     crosshair.addLine(to: CGPoint(x: px + radius + 8, y: py))
                     crosshair.move(to: CGPoint(x: px, y: py - radius - 8))
                     crosshair.addLine(to: CGPoint(x: px, y: py + radius + 8))
-                    context.stroke(crosshair, with: .color(.green.opacity(0.85)), lineWidth: 1.5)
+                    context.stroke(crosshair, with: .color(markerColor.opacity(0.85)), lineWidth: 1.5)
 
                     let centerDot = Path(ellipseIn: CGRect(x: px - 5, y: py - 5, width: 10, height: 10))
-                    context.fill(centerDot, with: .color(.green))
+                    context.fill(centerDot, with: .color(markerColor))
                     continue
                 }
 

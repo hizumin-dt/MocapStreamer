@@ -52,6 +52,16 @@ CHANNEL_SPECS: tuple[dict[str, Any], ...] = (
     {"id": "led.x", "label": "緑LED 位置X", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.65, "default_hysteresis": 0.05},
     {"id": "led.y", "label": "緑LED 位置Y", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.35, "default_hysteresis": 0.05},
     {"id": "led.size", "label": "緑LED 大きさ(距離Z)", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.01, "default_threshold": 0.12, "default_hysteresis": 0.02},
+    {"id": "led.both_present", "label": "両手LED 同時検出", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "led.distance", "label": "両手LEDの距離 (近いほど小)", "category": "led", "unit": "", "min": 0.0, "max": 1.42, "step": 0.02, "default_threshold": 0.18, "default_hysteresis": 0.04},
+    {"id": "led.right.present", "label": "右手LED 検出", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "led.right.x", "label": "右手LED 位置X", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.70, "default_hysteresis": 0.05},
+    {"id": "led.right.y", "label": "右手LED 位置Y", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.35, "default_hysteresis": 0.05},
+    {"id": "led.right.size", "label": "右手LED 大きさ", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.01, "default_threshold": 0.12, "default_hysteresis": 0.02},
+    {"id": "led.left.present", "label": "左手LED 検出", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
+    {"id": "led.left.x", "label": "左手LED 位置X", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.30, "default_hysteresis": 0.05},
+    {"id": "led.left.y", "label": "左手LED 位置Y", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.35, "default_hysteresis": 0.05},
+    {"id": "led.left.size", "label": "左手LED 大きさ", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.01, "default_threshold": 0.12, "default_hysteresis": 0.02},
     # Right Glove (UDP 9001)
     {"id": "glove.right.connected", "label": "右手 接続", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
     {"id": "glove.right.thumb", "label": "右手 親指", "category": "glove_right", "unit": "", "min": 0.0, "max": 1.0, "step": 0.05, "default_threshold": 0.70, "default_hysteresis": 0.12},
@@ -321,19 +331,29 @@ class SensorSnapshot:
     values: dict[str, float]
     face_ok: bool = False
     led_ok: bool = False
+    led_left_ok: bool = False
+    led_right_ok: bool = False
     glove_right_ok: bool = False
     glove_left_ok: bool = False
     iphone_fps: float = 0.0
 
     def is_channel_available(self, channel: str) -> bool:
-        if channel == "face.detected":
+        if channel in (
+            "face.detected",
+            "led.present",
+            "led.both_present",
+            "led.left.present",
+            "led.right.present",
+            "glove.right.connected",
+            "glove.left.connected",
+        ):
             return True
-        if channel == "led.present":
-            return True
-        if channel == "glove.right.connected":
-            return True
-        if channel == "glove.left.connected":
-            return True
+        if channel == "led.distance":
+            return self.led_left_ok and self.led_right_ok
+        if channel.startswith("led.left."):
+            return self.led_left_ok
+        if channel.startswith("led.right."):
+            return self.led_right_ok
         if channel.startswith("face."):
             return self.face_ok
         if channel.startswith("led."):
@@ -359,9 +379,16 @@ def build_snapshot(
     vals["face.y"] = 0.5
     vals["led.x"] = 0.5
     vals["led.y"] = 0.5
+    vals["led.left.x"] = 0.5
+    vals["led.left.y"] = 0.5
+    vals["led.right.x"] = 0.5
+    vals["led.right.y"] = 0.5
+    vals["led.distance"] = 1.42
 
     face_ok = False
     led_ok = False
+    led_left_ok = False
+    led_right_ok = False
     iphone_fps = 0.0
 
     if motion_frame is not None:
@@ -377,7 +404,38 @@ def build_snapshot(
             vals["face.y"] = float(f.y)
             vals["face.size"] = float(f.size)
 
-        led_hand = motion_frame.hand("led_green")
+        led_left = motion_frame.hand("led_left")
+        led_right = motion_frame.hand("led_right")
+        if led_left is None and led_right is None and len(motion_frame.hands) >= 2:
+            # Also works cleanly if 2 hands come from Vision AI mode
+            sorted_hands = sorted(motion_frame.hands[:2], key=lambda h: h.x)
+            led_left, led_right = sorted_hands[0], sorted_hands[1]
+
+        if led_left is not None:
+            led_left_ok = True
+            vals["led.left.present"] = 1.0
+            vals["led.left.x"] = float(led_left.x)
+            vals["led.left.y"] = float(led_left.y)
+            vals["led.left.size"] = float(led_left.size)
+
+        if led_right is not None:
+            led_right_ok = True
+            vals["led.right.present"] = 1.0
+            vals["led.right.x"] = float(led_right.x)
+            vals["led.right.y"] = float(led_right.y)
+            vals["led.right.size"] = float(led_right.size)
+
+        if led_left_ok and led_right_ok:
+            vals["led.both_present"] = 1.0
+            vals["led.distance"] = round(
+                math.hypot(
+                    vals["led.right.x"] - vals["led.left.x"],
+                    vals["led.right.y"] - vals["led.left.y"],
+                ),
+                3,
+            )
+
+        led_hand = motion_frame.hand("led_green") or led_right
         if led_hand is None and motion_frame.hands:
             led_hand = motion_frame.hands[0]
         if led_hand is not None:
@@ -405,6 +463,37 @@ def build_snapshot(
                 vals["face.detected"] = 1.0
             elif ch == "face.detected":
                 face_ok = v >= 0.5
+            elif ch == "led.distance":
+                led_ok = True
+                led_left_ok = True
+                led_right_ok = True
+                vals["led.present"] = 1.0
+                vals["led.both_present"] = 1.0
+                vals["led.left.present"] = 1.0
+                vals["led.right.present"] = 1.0
+            elif ch.startswith("led.left."):
+                if ch == "led.left.present":
+                    led_left_ok = v >= 0.5
+                else:
+                    led_left_ok = True
+                    vals["led.left.present"] = 1.0
+                led_ok = led_ok or led_left_ok
+                if led_ok:
+                    vals["led.present"] = 1.0
+            elif ch.startswith("led.right."):
+                if ch == "led.right.present":
+                    led_right_ok = v >= 0.5
+                else:
+                    led_right_ok = True
+                    vals["led.right.present"] = 1.0
+                led_ok = led_ok or led_right_ok
+                if led_ok:
+                    vals["led.present"] = 1.0
+            elif ch == "led.both_present":
+                both = v >= 0.5
+                led_left_ok = both
+                led_right_ok = both
+                led_ok = led_ok or both
             elif ch.startswith("led.") and ch != "led.present":
                 led_ok = True
                 vals["led.present"] = 1.0
@@ -421,6 +510,21 @@ def build_snapshot(
             elif ch == "glove.left.connected":
                 glove_left_ok = v >= 0.5
 
+        if (
+            "led.distance" not in overrides
+            and led_left_ok
+            and led_right_ok
+            and any(k.startswith("led.left.") or k.startswith("led.right.") for k in overrides)
+        ):
+            vals["led.both_present"] = 1.0
+            vals["led.distance"] = round(
+                math.hypot(
+                    vals["led.right.x"] - vals["led.left.x"],
+                    vals["led.right.y"] - vals["led.left.y"],
+                ),
+                3,
+            )
+
         # Recompute derived fist/open if individual fingers were overridden
         for side in ("right", "left"):
             if any(f"glove.{side}.{fn}" in overrides for fn in ("thumb", "index", "middle", "ring", "pinky")):
@@ -434,6 +538,8 @@ def build_snapshot(
         values=vals,
         face_ok=face_ok,
         led_ok=led_ok,
+        led_left_ok=led_left_ok,
+        led_right_ok=led_right_ok,
         glove_right_ok=glove_right_ok,
         glove_left_ok=glove_left_ok,
         iphone_fps=iphone_fps,

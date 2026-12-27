@@ -225,6 +225,65 @@ class TestMapperEngine(unittest.TestCase):
         self.assertGreaterEqual(len(profile.action_rules), 5)
         self.assertGreaterEqual(len(profile.axis_rules), 2)
 
+    def test_dual_led_distance_proximity_and_single_hand_safety(self) -> None:
+        profile = MapperProfile(
+            name="Dual LED Test",
+            action_rules=(
+                ActionRule(
+                    id="hands_close",
+                    name="両手LEDが近い -> e",
+                    conditions=(
+                        Condition("led.distance", "<=", 0.20, hysteresis=0.05),
+                    ),
+                    outputs=("e",),
+                    mode="hold",
+                ),
+            ),
+        )
+        backend = DryRunInputBackend()
+        engine = UnifiedMapperEngine(profile, backend)
+
+        # Single LED only -> led.distance unavailable -> must NOT fire
+        single = _make_motion_frame(led_x=0.5, led_y=0.5, led_present=True)
+        snap_single = build_snapshot(motion_frame=single)
+        self.assertEqual(snap_single.values["led.both_present"], 0.0)
+        self.assertFalse(snap_single.is_channel_available("led.distance"))
+        self.assertEqual(engine.update(snap_single, now=1.0)["pressed"], [])
+
+        # Two LEDs far apart (distance = 0.6) -> must NOT fire
+        far_frame = MotionFrame(
+            version=1,
+            seq=2,
+            ts=2.0,
+            camera_fps=60.0,
+            face=FaceData(),
+            hands=(
+                HandData("led_left", 0.2, 0.5, 0.2, 0.5, 0.1, 0.0, 0.0, 0.9),
+                HandData("led_right", 0.8, 0.5, 0.8, 0.5, 0.1, 0.0, 0.0, 0.9),
+            ),
+            received_at=time.monotonic(),
+        )
+        snap_far = build_snapshot(motion_frame=far_frame)
+        self.assertAlmostEqual(snap_far.values["led.distance"], 0.6, places=3)
+        self.assertEqual(engine.update(snap_far, now=1.02)["pressed"], [])
+
+        # Two LEDs close together (distance = 0.10 <= 0.20) -> fires 'e'
+        close_frame = MotionFrame(
+            version=1,
+            seq=3,
+            ts=3.0,
+            camera_fps=60.0,
+            face=FaceData(),
+            hands=(
+                HandData("led_left", 0.46, 0.50, 0.46, 0.50, 0.1, 0.0, 0.0, 0.9),
+                HandData("led_right", 0.54, 0.56, 0.54, 0.56, 0.1, 0.0, 0.0, 0.9),
+            ),
+            received_at=time.monotonic(),
+        )
+        snap_close = build_snapshot(motion_frame=close_frame)
+        self.assertAlmostEqual(snap_close.values["led.distance"], 0.1, places=3)
+        self.assertEqual(engine.update(snap_close, now=1.04)["pressed"], ["e"])
+
 
 class TestMapperAppIntegration(unittest.TestCase):
     def _http_json(self, base_url: str, path: str, method: str = "GET", body: dict | None = None) -> dict:
