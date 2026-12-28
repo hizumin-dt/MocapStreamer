@@ -524,6 +524,59 @@ class TestMapperAppIntegration(unittest.TestCase):
             finally:
                 runtime.stop()
 
+    def test_custom_gesture_conditions_persist_and_trigger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profiles_dir = Path(tmp)
+            rt1 = MapperRuntime(
+                iphone_port=0,
+                glove_port=0,
+                profiles_dir=profiles_dir,
+                output_mode="dry-run",
+                enable_ble=False,
+            )
+            try:
+                cfg = rt1.configure_mode_toggle(
+                    enabled=True,
+                    hold_sec=0.4,
+                    cooldown_sec=1.0,
+                    conditions=[
+                        {"channel": "glove.right.pinky", "op": ">=", "value": 0.8, "hysteresis": 0.1},
+                        {"channel": "face.roll", "op": ">=", "value": 15.0, "hysteresis": 3.0},
+                    ],
+                )
+                self.assertEqual(len(cfg["conditions"]), 2)
+                self.assertTrue((profiles_dir / "mode_toggle.json").exists())
+            finally:
+                rt1.stop()
+
+            # Restart a fresh runtime and verify saved gesture conditions loaded back
+            rt2 = MapperRuntime(
+                iphone_port=0,
+                glove_port=0,
+                profiles_dir=profiles_dir,
+                output_mode="dry-run",
+                enable_ble=False,
+            )
+            try:
+                loaded = rt2.mode_toggle_dict()
+                self.assertEqual(len(loaded["conditions"]), 2)
+                self.assertEqual(loaded["hold_sec"], 0.4)
+
+                t0 = time.monotonic()
+                # Only pinky satisfied -> must NOT switch
+                rt2.set_overrides({"glove.right.pinky": 0.9, "face.roll": 0.0})
+                rt2.step_once(now=t0 + 0.05)
+                rt2.step_once(now=t0 + 0.6)
+                self.assertEqual(rt2.get_state_dict()["app_mode"], "game")
+
+                # Both pinky AND face.roll satisfied -> switches to desktop
+                rt2.set_overrides({"glove.right.pinky": 0.9, "face.roll": 20.0})
+                rt2.step_once(now=t0 + 0.7)
+                rt2.step_once(now=t0 + 1.2)
+                self.assertEqual(rt2.get_state_dict()["app_mode"], "desktop")
+            finally:
+                rt2.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

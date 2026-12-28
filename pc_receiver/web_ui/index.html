@@ -586,16 +586,21 @@
         <div class="ble-head">
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
             <input type="checkbox" id="chk-gesture-toggle" checked />
-            両手LED近接長押しで切替
+            ジェスチャーでモード切替
           </label>
           <span class="mini-label" id="gesture-mode-label">現在: ゲーム</span>
         </div>
-        <div class="gesture-row">
-          <span>距離 &lt;=</span>
-          <input type="number" id="inp-toggle-dist" min="0.05" max="1.0" step="0.02" value="0.18" />
-          <span>長押し(秒)</span>
-          <input type="number" id="inp-toggle-hold" min="0.3" max="5.0" step="0.1" value="1.2" />
+        <div id="toggle-conditions-list" style="display:flex;flex-direction:column;gap:4px;"></div>
+        <div class="gesture-row" style="justify-content:space-between;">
+          <button class="sm ghost" id="btn-add-toggle-cond">＋ 条件追加</button>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <span>長押し(秒)</span>
+            <input type="number" id="inp-toggle-hold" min="0.3" max="5.0" step="0.1" value="1.2" />
+            <span>間隔(秒)</span>
+            <input type="number" id="inp-toggle-cooldown" min="0.5" max="10.0" step="0.1" value="2.5" />
+          </div>
         </div>
+        <button class="sm primary" id="btn-save-toggle" style="width:100%;">切替条件を保存</button>
         <div class="gesture-bar"><div class="gesture-bar-fill" id="gesture-bar-fill"></div></div>
       </div>
 
@@ -1576,14 +1581,18 @@
 
       const mt = stateRes.mode_toggle || {};
       document.getElementById("chk-gesture-toggle").checked = mt.enabled !== false;
-      if (mt.distance_max != null) document.getElementById("inp-toggle-dist").value = mt.distance_max;
       if (mt.hold_sec != null) document.getElementById("inp-toggle-hold").value = mt.hold_sec;
+      if (mt.cooldown_sec != null) document.getElementById("inp-toggle-cooldown").value = mt.cooldown_sec;
+      state.toggleConditions = Array.isArray(mt.conditions) && mt.conditions.length > 0
+        ? JSON.parse(JSON.stringify(mt.conditions))
+        : [{ channel: "led.distance", op: "<=", value: 0.18, hysteresis: 0.05 }];
 
       document.getElementById("profile-name-input").value = state.profile.name || "";
       document.getElementById("ip-hint").innerHTML =
         `<b>iPhone入力用IP (UDP 9000):</b><br/><pre style="margin:4px 0 0;font-family:var(--mono);font-size:11px;white-space:pre-wrap;">${escapeAttr(chanRes.ip_candidates)}</pre>`;
 
       updateAppModeButtons(lastAppMode);
+      renderToggleConditions();
       renderProfilesSelect();
       renderSensorList();
       renderActionRules();
@@ -1826,24 +1835,117 @@
     document.getElementById("btn-app-game").addEventListener("click", () => switchAppMode("game"));
     document.getElementById("btn-app-desktop").addEventListener("click", () => switchAppMode("desktop"));
 
-    async function syncModeToggleConfig() {
+    function renderToggleConditions() {
+      const container = document.getElementById("toggle-conditions-list");
+      if (!container) return;
+      const conds = state.toggleConditions || [];
+      if (conds.length === 0) {
+        container.innerHTML = `<span class="mini-label">条件なし（「＋ 条件追加」を押してください）</span>`;
+        return;
+      }
+
+      container.innerHTML = conds.map((cond, idx) => {
+        const isRange = cond.op === "between" || cond.op === "outside";
+        return `
+          <div class="cond-row" style="padding:4px 6px;gap:4px;">
+            <select data-tcond="channel" data-i="${idx}" style="max-width:155px;padding:3px 5px;font-size:11px;">
+              ${channelOptionsHtml(cond.channel)}
+            </select>
+            <select data-tcond="op" data-i="${idx}" style="padding:3px 4px;font-size:11px;">
+              <option value=">=" ${cond.op === ">=" ? "selected" : ""}>&gt;=</option>
+              <option value="<=" ${cond.op === "<=" ? "selected" : ""}>&lt;=</option>
+              <option value="between" ${cond.op === "between" ? "selected" : ""}>範囲内</option>
+              <option value="outside" ${cond.op === "outside" ? "selected" : ""}>範囲外</option>
+            </select>
+            <input type="number" step="any" value="${cond.value}" data-tcond="value" data-i="${idx}" style="width:56px;padding:3px 4px;font-size:11px;" />
+            ${isRange ? `<input type="number" step="any" value="${cond.value_max ?? cond.value}" data-tcond="value_max" data-i="${idx}" style="width:56px;padding:3px 4px;font-size:11px;" />` : ""}
+            <button class="sm" data-tgrab="${idx}" style="padding:2px 5px;font-size:11px;" title="今のセンサー値を入れる">現在</button>
+            <button class="sm ghost" data-tdel="${idx}" style="padding:2px 5px;font-size:11px;" title="削除">×</button>
+          </div>
+        `;
+      }).join("");
+
+      container.querySelectorAll("[data-tcond]").forEach(el => {
+        const ev = el.type === "number" ? "input" : "change";
+        el.addEventListener(ev, () => {
+          const i = Number(el.dataset.i);
+          const f = el.dataset.tcond;
+          const cond = state.toggleConditions[i];
+          if (f === "channel") {
+            cond.channel = el.value;
+            const spec = state.channelMap[el.value];
+            if (spec) {
+              cond.value = spec.default_threshold;
+              cond.hysteresis = spec.default_hysteresis;
+            }
+            renderToggleConditions();
+          } else if (f === "op") {
+            cond.op = el.value;
+            if ((el.value === "between" || el.value === "outside") && cond.value_max == null) {
+              cond.value_max = Number((cond.value + 0.2).toFixed(2));
+            }
+            renderToggleConditions();
+          } else {
+            cond[f] = parseFloat(el.value) || 0;
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-tgrab]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const i = Number(btn.dataset.tgrab);
+          const cond = state.toggleConditions[i];
+          cond.value = Number((state.liveValues[cond.channel] ?? 0).toFixed(3));
+          renderToggleConditions();
+          showToast(`${cond.channel} の現在値 (${cond.value}) を入れました`);
+        });
+      });
+
+      container.querySelectorAll("[data-tdel]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.toggleConditions.splice(Number(btn.dataset.tdel), 1);
+          renderToggleConditions();
+        });
+      });
+    }
+
+    async function syncModeToggleConfig(showSavedToast = false) {
       try {
-        await api("/api/mode-toggle", {
+        const res = await api("/api/mode-toggle", {
           method: "POST",
           body: JSON.stringify({
             enabled: document.getElementById("chk-gesture-toggle").checked,
-            distance_max: parseFloat(document.getElementById("inp-toggle-dist").value) || 0.18,
             hold_sec: parseFloat(document.getElementById("inp-toggle-hold").value) || 1.2,
+            cooldown_sec: parseFloat(document.getElementById("inp-toggle-cooldown").value) || 2.5,
+            conditions: state.toggleConditions || [],
           }),
         });
+        if (res.mode_toggle && Array.isArray(res.mode_toggle.conditions)) {
+          state.toggleConditions = JSON.parse(JSON.stringify(res.mode_toggle.conditions));
+        }
+        if (showSavedToast) {
+          showToast("モード切替ジェスチャーを保存しました");
+        }
       } catch (err) {
         showToast(err.message, true);
       }
     }
 
-    document.getElementById("chk-gesture-toggle").addEventListener("change", syncModeToggleConfig);
-    document.getElementById("inp-toggle-dist").addEventListener("change", syncModeToggleConfig);
-    document.getElementById("inp-toggle-hold").addEventListener("change", syncModeToggleConfig);
+    document.getElementById("btn-add-toggle-cond").addEventListener("click", () => {
+      if (!Array.isArray(state.toggleConditions)) state.toggleConditions = [];
+      state.toggleConditions.push({
+        channel: "glove.right.pinky",
+        op: ">=",
+        value: 0.75,
+        hysteresis: 0.12,
+      });
+      renderToggleConditions();
+    });
+
+    document.getElementById("btn-save-toggle").addEventListener("click", () => syncModeToggleConfig(true));
+    document.getElementById("chk-gesture-toggle").addEventListener("change", () => syncModeToggleConfig(false));
+    document.getElementById("inp-toggle-hold").addEventListener("change", () => syncModeToggleConfig(false));
+    document.getElementById("inp-toggle-cooldown").addEventListener("change", () => syncModeToggleConfig(false));
 
     init().catch(err => showToast(`初期化失敗: ${err.message}`, true));
   </script>

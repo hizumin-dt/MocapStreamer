@@ -37,6 +37,7 @@ from ble_glove_bridge import CMD_CHAR_UUID, DATA_CHAR_UUID, decode_ble_packet
 from mapper_engine import (
     ALL_OUTPUT_NAMES,
     CHANNEL_SPECS,
+    Condition,
     DryRunInputBackend,
     GloveUdpReceiver,
     MapperProfile,
@@ -44,6 +45,7 @@ from mapper_engine import (
     UInputMouseKeyboardBackend,
     UnifiedMapperEngine,
     build_snapshot,
+    evaluate_condition,
 )
 from mocap_receiver import MocapReceiver, format_ip_candidates
 
@@ -369,9 +371,13 @@ class MapperRuntime:
         }
         self._active_profile_id = self._active_profile_by_mode[self._app_mode]
 
-        # Dual-LED proximity hold gesture to toggle game <-> desktop mode
+        # Custom hold gesture (arbitrary AND conditions) to toggle game <-> desktop mode
+        self._toggle_config_path = self.profiles_dir / "mode_toggle.json"
         self._toggle_enabled = True
-        self._toggle_distance_max = 0.18
+        self._toggle_conditions: list[Condition] = [
+            Condition(channel="led.distance", op="<=", value=0.18, hysteresis=0.05)
+        ]
+        self._toggle_cond_states: list[bool] = [False]
         self._toggle_hold_sec = 1.2
         self._toggle_cooldown_sec = 2.5
         self._toggle_hold_start: Optional[float] = None
@@ -379,6 +385,7 @@ class MapperRuntime:
         self._toggle_last_fire = -1e9
         self._toggle_progress = 0.0
         self._last_mode_switch_event: Optional[dict[str, Any]] = None
+        self._load_mode_toggle_config()
 
         profile = self._load_initial_profile(initial_profile)
         backend = DryRunInputBackend()
@@ -491,28 +498,34 @@ class MapperRuntime:
             self.step_once()
 
     def _update_mode_toggle(self, snapshot: SensorSnapshot, now: float) -> Optional[str]:
-        """Evaluate dual-LED proximity hold gesture to toggle game <-> desktop mode."""
+        """Evaluate custom hold gesture (AND conditions) to toggle game <-> desktop mode."""
         switched_to: Optional[str] = None
         with self._lock:
-            if not self._toggle_enabled:
+            if not self._toggle_enabled or not self._toggle_conditions:
                 self._toggle_hold_start = None
                 self._toggle_latched = False
                 self._toggle_progress = 0.0
+                self._toggle_cond_states = [False] * len(self._toggle_conditions)
                 return None
 
-            both_ok = snapshot.led_left_ok and snapshot.led_right_ok
-            dist = snapshot.values.get("led.distance", 1.42)
-            close_on = both_ok and dist <= self._toggle_distance_max
-            close_off = (not both_ok) or dist >= (self._toggle_distance_max + 0.05)
+            if len(self._toggle_cond_states) != len(self._toggle_conditions):
+                self._toggle_cond_states = [False] * len(self._toggle_conditions)
+
+            all_match = True
+            for idx, cond in enumerate(self._toggle_conditions):
+                cur = evaluate_condition(cond, snapshot, self._toggle_cond_states[idx])
+                self._toggle_cond_states[idx] = cur
+                if not cur:
+                    all_match = False
 
             if self._toggle_latched:
                 self._toggle_hold_start = None
                 self._toggle_progress = 0.0
-                if close_off:
+                if not all_match:
                     self._toggle_latched = False
                 return None
 
-            if not close_on:
+            if not all_match:
                 self._toggle_hold_start = None
                 self._toggle_progress = 0.0
                 return None
@@ -587,33 +600,79 @@ class MapperRuntime:
             "profiles": self.list_profiles(mode),
         }
 
+    def _load_mode_toggle_config(self) -> None:
+        if not self._toggle_config_path.exists():
+            return
+        try:
+            raw = json.loads(self._toggle_config_path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if "enabled" in raw:
+            self._toggle_enabled = bool(raw["enabled"])
+        if "hold_sec" in raw:
+            self._toggle_hold_sec = max(0.3, min(5.0, float(raw["hold_sec"])))
+        if "cooldown_sec" in raw:
+            self._toggle_cooldown_sec = max(0.5, min(10.0, float(raw["cooldown_sec"])))
+        if isinstance(raw.get("conditions"), list):
+            try:
+                parsed = [Condition.from_dict(c) for c in raw["conditions"]]
+                self._toggle_conditions = parsed
+                self._toggle_cond_states = [False] * len(parsed)
+            except Exception:
+                pass
+
+    def _save_mode_toggle_config(self) -> None:
+        payload = {
+            "enabled": self._toggle_enabled,
+            "hold_sec": round(self._toggle_hold_sec, 2),
+            "cooldown_sec": round(self._toggle_cooldown_sec, 2),
+            "conditions": [c.to_dict() for c in self._toggle_conditions],
+        }
+        self._toggle_config_path.parent.mkdir(parents=True, exist_ok=True)
+        self._toggle_config_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
     def configure_mode_toggle(
         self,
         enabled: Optional[bool] = None,
         distance_max: Optional[float] = None,
         hold_sec: Optional[float] = None,
         cooldown_sec: Optional[float] = None,
+        conditions: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         with self._lock:
             if enabled is not None:
                 self._toggle_enabled = bool(enabled)
-            if distance_max is not None:
-                self._toggle_distance_max = max(0.05, min(1.0, float(distance_max)))
+            if conditions is not None:
+                parsed = [Condition.from_dict(c) for c in conditions]
+                self._toggle_conditions = parsed
+                self._toggle_cond_states = [False] * len(parsed)
+                self._toggle_latched = False
+            elif distance_max is not None:
+                dist_val = max(0.05, min(1.0, float(distance_max)))
+                self._toggle_conditions = [
+                    Condition(channel="led.distance", op="<=", value=dist_val, hysteresis=0.05)
+                ]
+                self._toggle_cond_states = [False]
+                self._toggle_latched = False
             if hold_sec is not None:
                 self._toggle_hold_sec = max(0.3, min(5.0, float(hold_sec)))
             if cooldown_sec is not None:
                 self._toggle_cooldown_sec = max(0.5, min(10.0, float(cooldown_sec)))
             self._toggle_hold_start = None
             self._toggle_progress = 0.0
+            self._save_mode_toggle_config()
             return self.mode_toggle_dict()
 
     def mode_toggle_dict(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "enabled": self._toggle_enabled,
-                "distance_max": round(self._toggle_distance_max, 3),
                 "hold_sec": round(self._toggle_hold_sec, 2),
                 "cooldown_sec": round(self._toggle_cooldown_sec, 2),
+                "conditions": [c.to_dict() for c in self._toggle_conditions],
                 "progress": round(self._toggle_progress, 3),
                 "latched": self._toggle_latched,
                 "last_switch": self._last_mode_switch_event,
@@ -911,6 +970,7 @@ def make_handler(
                         distance_max=body.get("distance_max"),
                         hold_sec=body.get("hold_sec"),
                         cooldown_sec=body.get("cooldown_sec"),
+                        conditions=body.get("conditions"),
                     )
                     self._send_json({"mode_toggle": cfg})
                     return
