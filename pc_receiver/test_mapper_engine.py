@@ -321,7 +321,7 @@ class TestMapperAppIntegration(unittest.TestCase):
                 # 1. Verify HTML page renders
                 with urllib.request.urlopen(f"{base_url}/", timeout=2.0) as resp:
                     html = resp.read().decode("utf-8")
-                    self.assertIn("MocapStreamer Key &amp; Mouse Mapper", html)
+                    self.assertIn("MocapStreamer Mapper", html)
                     self.assertIn("btn-quit", html)
 
                 # 2. Save a custom user profile via API
