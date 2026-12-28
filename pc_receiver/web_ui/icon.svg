@@ -1,20 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#1e293b"/>
+    <linearGradient id="glassBg" x1="12%" y1="4%" x2="88%" y2="96%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#f3f4f6"/>
+      <stop offset="100%" stop-color="#e5e7eb"/>
     </linearGradient>
-    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#22c55e"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
+    <linearGradient id="glassHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
     </linearGradient>
   </defs>
-  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#bg)" stroke="#38bdf8" stroke-width="3"/>
-  <!-- Green LED tracking beacon -->
-  <circle cx="92" cy="34" r="14" fill="#22c55e" opacity="0.22"/>
-  <circle cx="92" cy="34" r="7" fill="#22c55e"/>
-  <!-- Stylized data glove fingers -->
-  <g fill="none" stroke="url(#glow)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#glassBg)" stroke="#d4d4d8" stroke-width="2"/>
+  <path d="M34 10 H94 C107 10 118 21 118 34 V48 C92 58 36 58 10 48 V34 C10 21 21 10 34 10 Z" fill="url(#glassHighlight)"/>
+  <!-- Monochrome tracking lens ring -->
+  <circle cx="90" cy="36" r="12" fill="#111114" opacity="0.10"/>
+  <circle cx="90" cy="36" r="6" fill="#111114"/>
+  <!-- Stylized monochrome data glove -->
+  <g fill="none" stroke="#111114" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
     <path d="M40 72 V44"/>
     <path d="M54 68 V34"/>
     <path d="M68 70 V38"/>
