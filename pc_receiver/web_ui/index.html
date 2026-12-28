@@ -6,38 +6,25 @@
   <title>MocapStreamer Mapper</title>
   <style>
     :root {
-      --bg: #0d0f13;
-      --sidebar: #12151b;
-      --surface: #171b22;
-      --surface-2: #1e232d;
-      --surface-3: #252b37;
-      --border: #2a303d;
-      --border-hi: #3d4658;
-      --text: #eef1f6;
-      --muted: #8b95a7;
-      --muted-2: #5d677a;
-      --accent: #f5b82e;
-      --accent-soft: rgba(245, 184, 46, 0.14);
-      --accent-border: rgba(245, 184, 46, 0.5);
-      --mode-game: #38bdf8;
-      --mode-desktop: #a78bfa;
-      --green: #22c55e;
-      --green-soft: rgba(34, 197, 94, 0.15);
-      --red: #ef4444;
-      --red-soft: rgba(239, 68, 68, 0.16);
-      --radius: 12px;
-      --radius-sm: 8px;
-      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans JP", sans-serif;
+      --bg: #09090b;
+      --bg-sidebar: #0c0c0e;
+      --bg-hover: #141417;
+      --bg-active: #18181b;
+      --bg-input: #111114;
+      --hairline: #232327;
+      --hairline-strong: #323238;
+      --text: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #5e6ad2;
+      --accent-hover: #6c77de;
+      --ok: #3f9c68;
+      --danger: #d9534f;
+      --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Noto Sans JP", sans-serif;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --sidebar-w: 212px;
-      --topbar-h: 58px;
-      --dock-h: 54px;
-    }
-
-    body.mode-desktop {
-      --accent: #a78bfa;
-      --accent-soft: rgba(167, 139, 250, 0.16);
-      --accent-border: rgba(167, 139, 250, 0.55);
+      --sidebar-w: 220px;
+      --header-h: 48px;
+      --footer-h: 34px;
     }
 
     * { box-sizing: border-box; }
@@ -46,1066 +33,1068 @@
       font-family: var(--font);
       background: var(--bg);
       color: var(--text);
-      font-size: 13.5px;
-      line-height: 1.45;
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
       overflow: hidden;
     }
 
-    /* App Shell */
-    .app {
+    /* Shell */
+    .shell {
       display: grid;
       grid-template-columns: var(--sidebar-w) 1fr;
-      grid-template-rows: var(--topbar-h) 1fr var(--dock-h);
+      grid-template-rows: var(--header-h) 1fr var(--footer-h);
       grid-template-areas:
-        "sidebar topbar"
+        "sidebar header"
         "sidebar main"
-        "sidebar dock";
+        "sidebar footer";
       height: 100vh;
     }
 
-    /* Sidebar (Wootility v5 style) */
+    /* Sidebar (Linear style: flat, hairline divider, generous quiet space) */
     .sidebar {
       grid-area: sidebar;
-      background: var(--sidebar);
-      border-right: 1px solid var(--border);
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--hairline);
       display: flex;
       flex-direction: column;
-      padding: 14px 12px;
-      gap: 14px;
+      padding: 12px 10px;
       overflow-y: auto;
     }
-    .brand {
+    .workspace-head {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 2px 6px 8px;
+      justify-content: space-between;
+      padding: 4px 8px 12px;
     }
-    .brand-logo {
-      width: 30px;
-      height: 30px;
-      border-radius: 9px;
-      background: var(--accent-soft);
-      border: 1px solid var(--accent-border);
-      display: grid;
-      place-items: center;
-      color: var(--accent);
-      font-weight: 900;
-      font-size: 14px;
-      flex-shrink: 0;
-    }
-    .brand-text {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-    }
-    .brand-text strong {
-      font-size: 13.5px;
-      letter-spacing: 0.01em;
-      white-space: nowrap;
-    }
-    .brand-text span {
-      font-size: 11px;
-      color: var(--muted);
-    }
-
-    .nav-list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .nav-item {
+    .workspace-title {
       display: flex;
       align-items: center;
-      gap: 10px;
-      width: 100%;
-      padding: 9px 11px;
-      border-radius: 10px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--muted);
+      gap: 8px;
       font-size: 13px;
       font-weight: 600;
-      cursor: pointer;
-      text-align: left;
-      transition: background 0.12s, color 0.12s, border-color 0.12s;
-    }
-    .nav-item:hover {
-      background: var(--surface);
+      letter-spacing: -0.01em;
       color: var(--text);
     }
-    .nav-item.active {
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
-      color: var(--text);
-    }
-    .nav-item svg {
-      width: 17px;
-      height: 17px;
-      flex-shrink: 0;
-      stroke: currentColor;
-      fill: none;
-      stroke-width: 1.9;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-    }
-    .nav-item.active svg { stroke: var(--accent); }
-    .nav-badge {
-      margin-left: auto;
-      font-size: 11px;
-      font-family: var(--mono);
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      color: var(--muted);
-    }
-    .nav-item.active .nav-badge {
-      background: rgba(0, 0, 0, 0.28);
-      color: var(--accent);
-    }
-
-    .sidebar-status {
-      margin-top: auto;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-    }
-    .sidebar-status-title {
-      font-size: 10.5px;
+    .workspace-mark {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      border: 1px solid var(--hairline-strong);
+      display: grid;
+      place-items: center;
+      font-size: 10px;
       font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted-2);
-    }
-    .status-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .status-dot {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .status-dot::before {
-      content: "";
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #475569;
-    }
-    .status-dot.on { color: #dcfce7; }
-    .status-dot.on::before {
-      background: var(--green);
-      box-shadow: 0 0 8px var(--green);
+      color: var(--text-secondary);
     }
 
-    /* Top bar */
-    .topbar {
-      grid-area: topbar;
-      background: rgba(18, 21, 27, 0.9);
-      border-bottom: 1px solid var(--border);
-      padding: 0 18px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      min-width: 0;
+    .mode-switcher {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid var(--hairline);
+      border-radius: 6px;
+      padding: 2px;
+      margin: 0 4px 16px;
+      background: var(--bg);
     }
-    .topbar-left, .topbar-right {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-    .mode-pill-switch {
-      display: inline-flex;
-      padding: 3px;
-      border-radius: 10px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-    }
-    .mode-pill-switch button {
+    .mode-switcher button {
       border: none;
       background: transparent;
-      color: var(--muted);
-      padding: 5px 12px;
-      border-radius: 7px;
+      color: var(--text-muted);
       font-size: 12px;
-      font-weight: 700;
+      font-weight: 500;
+      padding: 4px 6px;
+      border-radius: 4px;
       cursor: pointer;
     }
-    .mode-pill-switch button.active-game {
-      background: rgba(56, 189, 248, 0.2);
-      color: #bae6fd;
+    .mode-switcher button:hover { color: var(--text-secondary); }
+    .mode-switcher button.is-active {
+      background: var(--bg-active);
+      color: var(--text);
     }
-    .mode-pill-switch button.active-desktop {
-      background: rgba(167, 139, 250, 0.26);
-      color: #ede9fe;
-    }
-    .mode-pill-switch button.active-dry {
-      background: rgba(245, 184, 46, 0.2);
-      color: #fde68a;
-    }
-    .mode-pill-switch button.active-live {
-      background: var(--green-soft);
-      color: #bbf7d0;
-    }
-    .sync-chip {
+
+    .nav-section-label {
       font-size: 11px;
-      color: var(--muted);
-      padding: 3px 8px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
+      font-weight: 500;
+      color: var(--text-muted);
+      padding: 0 8px 6px;
+    }
+    .nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 9px;
+      width: 100%;
+      padding: 7px 8px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+    }
+    .nav-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+    .nav-btn.active {
+      background: var(--bg-active);
+      color: var(--text);
+    }
+    .nav-btn svg {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+      opacity: 0.75;
+    }
+    .nav-btn.active svg { opacity: 1; }
+    .nav-count {
+      margin-left: auto;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding: 14px 8px 4px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .conn-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .conn-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .conn-dot::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #3f3f46;
+    }
+    .conn-dot.on { color: var(--text-secondary); }
+    .conn-dot.on::before { background: var(--ok); }
+
+    /* Header (Linear breadcrumb + quiet actions) */
+    .header {
+      grid-area: header;
+      background: var(--bg);
+      border-bottom: 1px solid var(--hairline);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-width: 0;
+    }
+    .breadcrumb {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      font-size: 13px;
+    }
+    .crumb-mode {
+      color: var(--text-muted);
       white-space: nowrap;
     }
-    .profile-title-input {
+    .crumb-sep { color: var(--hairline-strong); }
+    .profile-name-inline {
       background: transparent;
       border: 1px solid transparent;
       color: var(--text);
-      font-weight: 700;
-      font-size: 14px;
-      padding: 5px 8px;
-      border-radius: 7px;
-      width: 220px;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 3px 6px;
+      border-radius: 4px;
+      width: 240px;
       max-width: 28vw;
     }
-    .profile-title-input:hover, .profile-title-input:focus {
-      background: var(--surface);
-      border-color: var(--border-hi);
+    .profile-name-inline:hover, .profile-name-inline:focus {
+      background: var(--bg-input);
+      border-color: var(--hairline-strong);
       outline: none;
     }
-
-    /* Main Content Area */
-    .main {
-      grid-area: main;
-      overflow-y: auto;
-      padding: 18px 20px 26px;
+    .sync-label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
     }
-    .page { display: none; max-width: 1440px; margin: 0 auto; }
-    .page.active { display: block; }
-    .page-head {
+
+    .header-actions {
       display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 16px;
-      flex-wrap: wrap;
-    }
-    .page-head h2 {
-      margin: 0;
-      font-size: 20px;
-      font-weight: 800;
-      letter-spacing: -0.01em;
-    }
-    .page-head p {
-      margin: 3px 0 0;
-      color: var(--muted);
-      font-size: 12.5px;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
     }
 
-    /* Controls */
+    /* Flat Minimal Controls */
     button, select, input[type="text"], input[type="number"] {
       font-family: inherit;
       font-size: 12.5px;
       color: var(--text);
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 6px 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--hairline);
+      border-radius: 5px;
+      padding: 5px 10px;
       outline: none;
     }
-    button:hover, select:hover, input:focus { border-color: var(--border-hi); }
-    button { cursor: pointer; font-weight: 600; transition: all 0.12s; }
-    button.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #111318;
-      font-weight: 800;
+    input[type="text"]:focus, input[type="number"]:focus, select:focus {
+      border-color: var(--hairline-strong);
     }
-    button.primary:hover { filter: brightness(1.08); }
-    button.danger {
-      background: var(--red-soft);
-      border-color: rgba(239, 68, 68, 0.55);
-      color: #fecaca;
-    }
-    button.danger:hover { background: rgba(239, 68, 68, 0.28); }
-    button.ghost {
-      background: transparent;
-      border-color: var(--border);
-      color: var(--muted);
-    }
-    button.ghost:hover { color: var(--text); background: var(--surface-2); }
-    button.sm { padding: 4px 9px; font-size: 12px; }
-    button.capturing {
-      background: var(--accent-soft);
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 15px;
-    }
-    .card-title {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-    .card-title h3 {
-      margin: 0;
-      font-size: 13.5px;
-      font-weight: 700;
-    }
-    .muted { color: var(--muted); font-size: 12px; }
-    .mono { font-family: var(--mono); }
-
-    /* Keycap Badges (Wootility visual vibe) */
-    .keycap {
+    button {
+      cursor: pointer;
+      font-weight: 500;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 5px;
-      min-width: 28px;
-      height: 26px;
-      padding: 0 9px;
-      border-radius: 7px;
-      background: var(--surface-3);
-      border: 1px solid var(--border-hi);
-      border-bottom: 3px solid #101318;
-      font-family: var(--mono);
-      font-size: 11.5px;
-      font-weight: 800;
-      color: var(--text);
-      white-space: nowrap;
+      gap: 6px;
+      transition: background 0.1s, border-color 0.1s, color 0.1s;
     }
-    .keycap.active {
+    button:hover { background: var(--bg-hover); border-color: var(--hairline-strong); }
+    button svg {
+      width: 14px;
+      height: 14px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+    /* Single Accent Color — reserved strictly for primary actions */
+    button.btn-primary {
       background: var(--accent);
       border-color: var(--accent);
-      border-bottom-color: rgba(0, 0, 0, 0.35);
-      color: #111318;
-      box-shadow: 0 0 12px var(--accent-soft);
+      color: #ffffff;
     }
-    .keycap.mouse {
-      background: rgba(56, 189, 248, 0.14);
-      border-color: rgba(56, 189, 248, 0.45);
-      color: #bae6fd;
+    button.btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
     }
-    .keycap.removable { padding-right: 5px; }
-    .keycap button {
-      border: none;
+    button.btn-ghost {
       background: transparent;
-      color: inherit;
-      padding: 0 2px;
-      font-size: 13px;
-      line-height: 1;
-      opacity: 0.75;
+      border-color: transparent;
+      color: var(--text-secondary);
     }
-    .keycap button:hover { opacity: 1; }
-
-    /* Page 1: Live Sensors Grid */
-    .live-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-    }
-    @media (max-width: 1080px) {
-      .live-grid { grid-template-columns: 1fr; }
-    }
-    .finger-grid {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 10px;
-      height: 158px;
-      align-items: end;
-      padding: 10px 6px 4px;
-    }
-    .finger-col {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-      height: 100%;
-    }
-    .finger-track {
-      position: relative;
-      width: 24px;
-      flex: 1;
-      background: #0c0e12;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      overflow: hidden;
-    }
-    .finger-fill {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      height: 0%;
-      background: linear-gradient(180deg, var(--accent), rgba(245, 184, 46, 0.45));
-      border-radius: 999px;
-      transition: height 0.06s linear;
-    }
-    body.mode-desktop .finger-fill {
-      background: linear-gradient(180deg, #a78bfa, rgba(167, 139, 250, 0.45));
-    }
-    .finger-val {
-      font-family: var(--mono);
-      font-size: 11px;
-      font-weight: 700;
+    button.btn-ghost:hover {
+      background: var(--bg-hover);
+      border-color: transparent;
       color: var(--text);
     }
-    .finger-lbl {
-      font-size: 11px;
-      color: var(--muted);
+    button.btn-subtle {
+      background: transparent;
+      border-color: var(--hairline);
+      color: var(--text-secondary);
     }
-    .imu-strip {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 8px;
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid var(--border);
+    button.btn-subtle:hover {
+      background: var(--bg-hover);
+      color: var(--text);
     }
-    .imu-chip {
-      background: var(--surface-2);
-      border-radius: 8px;
-      padding: 7px 10px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+    button.btn-danger-text {
+      background: transparent;
+      border-color: var(--hairline);
+      color: var(--danger);
+    }
+    button.btn-danger-text:hover {
+      background: rgba(217, 83, 79, 0.1);
+      border-color: rgba(217, 83, 79, 0.45);
+    }
+    button.sm { padding: 4px 8px; font-size: 12px; }
+    button.is-capturing {
+      border-color: var(--accent);
+      color: var(--text);
+      background: var(--bg-active);
+    }
+
+    .seg {
+      display: inline-flex;
+      border: 1px solid var(--hairline);
+      border-radius: 5px;
+      padding: 2px;
+      background: var(--bg-sidebar);
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 3px 9px;
       font-size: 12px;
+      border-radius: 3px;
     }
-    .radar-wrap {
+    .seg button.active {
+      background: var(--bg-active);
+      color: var(--text);
+    }
+    .seg button.active-live {
+      background: var(--bg-active);
+      color: var(--ok);
+    }
+
+    /* Main Workspace */
+    .main {
+      grid-area: main;
+      overflow: hidden;
       display: flex;
-      gap: 14px;
-      align-items: center;
-      flex-wrap: wrap;
+      flex-direction: column;
     }
-    .radar-svg {
-      width: 210px;
-      height: 158px;
-      background: #0c0e12;
-      border: 1px solid var(--border);
-      border-radius: 10px;
+    .page {
+      display: none;
+      height: 100%;
+      overflow-y: auto;
+    }
+    .page.active { display: block; }
+    .page.split-page.active {
+      display: grid;
+      grid-template-columns: 1fr 440px;
+      overflow: hidden;
+    }
+    @media (max-width: 1080px) {
+      .page.split-page.active {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+      }
+    }
+
+    /* Linear Split View: Left List + Right Detail Pane (no boxes, hairline dividers only) */
+    .list-pane {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .pane-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--hairline);
       flex-shrink: 0;
     }
-    .metric-list {
-      flex: 1;
-      min-width: 150px;
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
+    .pane-toolbar h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
     }
-    .metric-row {
-      display: flex;
-      justify-content: space-between;
-      background: var(--surface-2);
-      border-radius: 8px;
-      padding: 6px 10px;
+    .pane-toolbar-sub {
       font-size: 12px;
+      color: var(--text-muted);
+      margin-left: 10px;
+      font-weight: 400;
     }
-    .metric-row strong { font-family: var(--mono); color: var(--accent); }
 
-    /* Page 2: Remap (List + Right Inspector like Wootility) */
-    .remap-layout {
+    .item-row {
       display: grid;
-      grid-template-columns: minmax(290px, 1.05fr) minmax(360px, 1.35fr);
-      gap: 14px;
-      align-items: start;
-    }
-    @media (max-width: 1040px) {
-      .remap-layout { grid-template-columns: 1fr; }
-    }
-    .rule-tile-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .rule-tile {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 11px;
-      padding: 11px 13px;
-      cursor: pointer;
-      transition: border-color 0.12s, background 0.12s;
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-    }
-    .rule-tile:hover { border-color: var(--border-hi); background: var(--surface-2); }
-    .rule-tile.selected {
-      border-color: var(--accent);
-      background: var(--surface-2);
-      box-shadow: 0 0 0 1px var(--accent-soft);
-    }
-    .rule-tile.hit {
-      border-color: var(--green);
-      box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.3);
-    }
-    .rule-tile.disabled { opacity: 0.5; }
-    .rule-tile-top {
-      display: flex;
+      grid-template-columns: 16px 1fr auto auto;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+      gap: 14px;
+      padding: 12px 24px;
+      border-bottom: 1px solid var(--hairline);
+      cursor: pointer;
+      transition: background 0.08s;
     }
-    .rule-tile-name {
-      font-weight: 700;
+    .item-row:hover { background: var(--bg-hover); }
+    .item-row.selected { background: var(--bg-active); }
+    .item-row.disabled { opacity: 0.45; }
+    .row-indicator {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #3f3f46;
+      justify-self: center;
+    }
+    .item-row.hit .row-indicator { background: var(--ok); }
+    .row-primary {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .row-title {
       font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      white-space: nowrap;
     }
-    .state-tag {
+    .row-sub {
+      font-size: 12px;
+      color: var(--text-muted);
       font-family: var(--mono);
-      font-size: 10.5px;
-      font-weight: 800;
-      padding: 2px 7px;
-      border-radius: 999px;
-      background: var(--surface-3);
-      color: var(--muted);
-      flex-shrink: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .rule-tile.hit .state-tag {
-      background: var(--green-soft);
-      color: #86efac;
-    }
-    .rule-tile-meta {
+    .row-keys {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+      gap: 5px;
       flex-wrap: wrap;
+      justify-content: flex-end;
     }
-    .cond-summary {
-      font-size: 11.5px;
-      color: var(--muted);
+    .row-mode {
+      font-size: 11px;
+      color: var(--text-muted);
       font-family: var(--mono);
+      min-width: 34px;
+      text-align: right;
     }
 
-    .inspector {
-      position: sticky;
-      top: 0;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px;
+    /* Flat Keyboard Tag (Linear kbd style) */
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 4px;
+      background: var(--bg-input);
+      color: var(--text-secondary);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .kbd.is-on {
+      border-color: var(--text-secondary);
+      color: var(--text);
+      background: var(--bg-active);
+    }
+    .kbd button {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 0 0 0 2px;
+      font-size: 12px;
+      line-height: 1;
+    }
+    .kbd button:hover { color: var(--text); background: transparent; }
+
+    /* Right Inspector Pane */
+    .detail-pane {
+      border-left: 1px solid var(--hairline);
+      background: var(--bg-sidebar);
+      overflow-y: auto;
+      padding: 22px 24px 32px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 24px;
     }
-    .section-label {
-      font-size: 11px;
-      font-weight: 800;
-      color: var(--muted);
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-      margin-bottom: 6px;
+    @media (max-width: 1080px) {
+      .detail-pane { border-left: none; border-top: 1px solid var(--hairline); }
     }
-    .cond-row {
+    .detail-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 20px;
+      border-top: 1px solid var(--hairline);
+    }
+    .detail-section:first-child { padding-top: 0; border-top: none; }
+    .detail-label {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+    .cond-line {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 7px 8px;
-      margin-bottom: 6px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--hairline);
     }
-    .cond-row select { max-width: 210px; }
-    .cond-row input[type="number"] { width: 72px; font-family: var(--mono); }
+    .cond-line:last-of-type { border-bottom: none; }
+    .cond-line select { max-width: 195px; }
+    .cond-line input[type="number"] { width: 68px; font-family: var(--mono); }
 
-    .picker-grid {
+    .quick-list {
       display: flex;
       flex-wrap: wrap;
       gap: 5px;
-      margin-top: 6px;
+      margin-top: 4px;
     }
-    .picker-key {
-      padding: 5px 9px;
-      font-family: var(--mono);
+    .quick-list button {
+      padding: 3px 7px;
       font-size: 11.5px;
-      border-radius: 7px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
+      font-family: var(--mono);
+      background: transparent;
+      border: 1px solid var(--hairline);
+      color: var(--text-secondary);
+    }
+    .quick-list button:hover {
+      background: var(--bg-hover);
       color: var(--text);
     }
-    .picker-key:hover { border-color: var(--accent); color: var(--accent); }
 
-    /* Page 3: Analog / Axis Cards */
-    .axis-list {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
-      gap: 14px;
-    }
-    @media (max-width: 600px) {
-      .axis-list { grid-template-columns: 1fr; }
-    }
-    .axis-card-body {
-      display: grid;
-      grid-template-columns: 140px 1fr;
-      gap: 14px;
+    /* Axis Curve SVG (minimal hairline) */
+    .curve-box {
+      display: flex;
       align-items: center;
-    }
-    @media (max-width: 560px) {
-      .axis-card-body { grid-template-columns: 1fr; }
+      gap: 16px;
     }
     .curve-svg {
-      width: 140px;
-      height: 116px;
-      background: #0c0e12;
-      border: 1px solid var(--border);
-      border-radius: 9px;
+      width: 150px;
+      height: 110px;
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      border-radius: 5px;
+      flex-shrink: 0;
     }
-    .field-grid {
+    .form-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
     }
     .field {
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 5px;
     }
-    .field label { font-size: 11px; color: var(--muted); }
-    .field input, .field select { width: 100%; }
+    .field label {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .field input:not([type="checkbox"]), .field select { width: 100%; }
+    .field label.row { justify-content: flex-start; }
+    input[type="checkbox"] { width: auto; accent-color: var(--accent); }
 
-    /* Page 4: My Profiles Grid */
-    .profiles-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-      gap: 12px;
-    }
-    .profile-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 15px;
+    /* Single-Column Spacious Pages (Sensors / Profiles / Settings) */
+    .content-wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 28px 32px 48px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      cursor: pointer;
-      transition: border-color 0.12s, transform 0.12s;
+      gap: 32px;
     }
-    .profile-card:hover { border-color: var(--border-hi); transform: translateY(-1px); }
-    .profile-card.active {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 1px var(--accent-soft);
+    .page-title-block h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
     }
-    .profile-card-bar {
-      height: 4px;
-      border-radius: 999px;
-      background: var(--surface-3);
+    .page-title-block p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--text-muted);
     }
-    .profile-card.active .profile-card-bar { background: var(--accent); }
 
-    /* Page 5: Settings & BLE */
-    .settings-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .flat-section {
+      padding-top: 24px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
       gap: 14px;
     }
-    @media (max-width: 1000px) {
-      .settings-grid { grid-template-columns: 1fr; }
-    }
-    .ble-row {
+    .flat-section-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
-      margin-bottom: 8px;
+      gap: 12px;
     }
-    .ble-row.connected { border-color: rgba(34, 197, 94, 0.45); }
-    .gesture-bar {
-      height: 7px;
-      background: #0c0e12;
-      border-radius: 999px;
+    .flat-section-head h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    /* Sensors Minimal Layout */
+    .sensor-cols {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 36px;
+    }
+    @media (max-width: 780px) {
+      .sensor-cols { grid-template-columns: 1fr; }
+    }
+    .meter-row {
+      display: grid;
+      grid-template-columns: 56px 1fr 44px;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 0;
+    }
+    .meter-track {
+      height: 4px;
+      background: var(--hairline);
+      border-radius: 2px;
       overflow: hidden;
-      margin-top: 8px;
-      border: 1px solid var(--border);
     }
-    .gesture-bar-fill {
+    .meter-fill {
       height: 100%;
       width: 0%;
-      background: linear-gradient(90deg, var(--mode-game), var(--mode-desktop));
-      transition: width 0.08s linear;
+      background: var(--text-secondary);
+      transition: width 0.06s linear;
     }
-    .sim-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-      gap: 8px;
-      margin-top: 10px;
-      max-height: 300px;
-      overflow-y: auto;
-      padding-right: 4px;
+    .meter-val {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      text-align: right;
     }
-    .sim-item {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 7px 9px;
-      font-size: 11.5px;
+    .kv-list {
+      display: flex;
+      flex-direction: column;
     }
-    .sim-item input[type="range"] {
-      width: 100%;
-      accent-color: var(--accent);
-      margin-top: 4px;
-    }
-
-    /* Bottom Dock */
-    .dock {
-      grid-area: dock;
-      background: var(--sidebar);
-      border-top: 1px solid var(--border);
-      padding: 0 18px;
+    .kv-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--hairline);
+      font-size: 12.5px;
     }
-    .dock-pressed {
+    .kv-row:last-child { border-bottom: none; }
+    .kv-row span { color: var(--text-muted); }
+    .kv-row strong { font-family: var(--mono); font-weight: 500; color: var(--text); }
+
+    .radar-wrap {
+      display: flex;
+      align-items: flex-start;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+    .radar-svg {
+      width: 210px;
+      height: 148px;
+      background: var(--bg-sidebar);
+      border: 1px solid var(--hairline);
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+
+    /* Profiles & Settings Rows */
+    .flat-list {
+      border-top: 1px solid var(--hairline);
+    }
+    .flat-row {
       display: flex;
       align-items: center;
-      gap: 6px;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 4px;
+      border-bottom: 1px solid var(--hairline);
+      flex-wrap: wrap;
+    }
+    .flat-row.clickable { cursor: pointer; padding: 12px 10px; }
+    .flat-row.clickable:hover { background: var(--bg-hover); }
+    .flat-row.is-current { background: var(--bg-active); }
+
+    .progress-rail {
+      height: 3px;
+      background: var(--hairline);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.08s linear;
+    }
+
+    .sim-list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px 28px;
+      margin-top: 12px;
+      max-height: 280px;
+      overflow-y: auto;
+      padding-right: 6px;
+    }
+    @media (max-width: 720px) {
+      .sim-list { grid-template-columns: 1fr; }
+    }
+    .sim-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--hairline);
+    }
+    .sim-row input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+
+    /* Bottom Status Bar */
+    .footer {
+      grid-area: footer;
+      background: var(--bg);
+      border-top: 1px solid var(--hairline);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .footer-pressed {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       overflow-x: auto;
       min-width: 0;
     }
-    .dock-label {
-      font-size: 11px;
-      color: var(--muted-2);
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      white-space: nowrap;
-      margin-right: 4px;
-    }
-    .dock-stats {
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: var(--muted);
-      white-space: nowrap;
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--text-muted); font-size: 12px; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .hidden { display: none !important; }
+
+    .empty-state {
+      padding: 40px 24px;
+      color: var(--text-muted);
+      font-size: 13px;
     }
 
-    /* Toast */
+    /* Flat Toast (1px border, no heavy shadow) */
     .toast {
       position: fixed;
       right: 18px;
-      bottom: 66px;
-      background: var(--surface-2);
-      border: 1px solid var(--border-hi);
+      bottom: 46px;
+      background: var(--bg-active);
+      border: 1px solid var(--hairline-strong);
       color: var(--text);
-      padding: 9px 14px;
-      border-radius: 9px;
+      padding: 7px 12px;
+      border-radius: 5px;
       font-size: 12.5px;
-      font-weight: 600;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
       opacity: 0;
       pointer-events: none;
-      transform: translateY(8px);
-      transition: opacity 0.16s, transform 0.16s;
-      z-index: 60;
+      transition: opacity 0.14s;
+      z-index: 50;
     }
-    .toast.show { opacity: 1; transform: translateY(0); }
-    .toast.err { border-color: var(--red); background: #36141a; color: #fecaca; }
-
-    .empty-box {
-      border: 1px dashed var(--border-hi);
-      border-radius: 12px;
-      padding: 24px;
-      text-align: center;
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .hidden { display: none !important; }
-    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .toast.show { opacity: 1; }
+    .toast.err { border-color: rgba(217, 83, 79, 0.6); color: #fca5a5; }
 
     @media (max-width: 820px) {
-      .app {
+      .shell {
         grid-template-columns: 1fr;
         grid-template-rows: auto auto 1fr auto;
-        grid-template-areas: "topbar" "sidebar" "main" "dock";
+        grid-template-areas: "header" "sidebar" "main" "footer";
       }
       .sidebar {
         border-right: none;
-        border-bottom: 1px solid var(--border);
+        border-bottom: 1px solid var(--hairline);
         flex-direction: row;
         align-items: center;
+        gap: 8px;
         padding: 8px;
       }
-      .nav-list { flex-direction: row; overflow-x: auto; }
-      .sidebar-status, .brand-text span { display: none; }
+      .nav { flex-direction: row; overflow-x: auto; }
+      .workspace-head, .mode-switcher, .nav-section-label, .sidebar-footer { display: none; }
     }
   </style>
 </head>
-<body class="mode-game">
-  <div class="app">
-    <!-- Left Navigation Sidebar -->
+<body>
+  <div class="shell">
+    <!-- Left Sidebar -->
     <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-logo">M</div>
-        <div class="brand-text">
-          <strong>MocapStreamer</strong>
-          <span>Key &amp; Mouse Studio</span>
+      <div class="workspace-head">
+        <div class="workspace-title">
+          <span class="workspace-mark">M</span>
+          <span>MocapStreamer</span>
         </div>
       </div>
 
-      <nav class="nav-list" id="nav-list">
-        <button class="nav-item active" data-page="remap">
-          <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h2M10 9h2M14 9h2M18 9h0M6 13h4M12 13h6"/></svg>
+      <div class="mode-switcher" role="tablist" aria-label="操作モード">
+        <button id="btn-app-game" class="is-active">ゲーム</button>
+        <button id="btn-app-desktop">デスクトップ</button>
+      </div>
+
+      <div class="nav-section-label">メニュー</div>
+      <nav class="nav">
+        <button class="nav-btn active" data-page="remap">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h2M11 10h2M15 10h2M7 14h10"/></svg>
           <span>キー割り当て</span>
-          <span class="nav-badge" id="badge-actions">0</span>
+          <span class="nav-count" id="badge-actions">0</span>
         </button>
-        <button class="nav-item" data-page="axes">
-          <svg viewBox="0 0 24 24"><path d="M3 19c4-1 7-4 10-9s5-5 8-5"/><path d="M3 3v18h18"/></svg>
-          <span>マウス移動・軸</span>
-          <span class="nav-badge" id="badge-axes">0</span>
+        <button class="nav-btn" data-page="axes">
+          <svg viewBox="0 0 24 24"><path d="M4 20V4"/><path d="M4 20h16"/><path d="M6 18c4-1 7-4 12-12"/></svg>
+          <span>マウス軸</span>
+          <span class="nav-count" id="badge-axes">0</span>
         </button>
-        <button class="nav-item" data-page="live">
-          <svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
-          <span>センサー確認</span>
+        <button class="nav-btn" data-page="live">
+          <svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-7 5 14 2.5-7H21"/></svg>
+          <span>センサー</span>
         </button>
-        <button class="nav-item" data-page="profiles">
-          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <button class="nav-btn" data-page="profiles">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
           <span>プロファイル</span>
         </button>
-        <button class="nav-item" data-page="settings">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>デバイス・切替設定</span>
+        <button class="nav-btn" data-page="settings">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>
+          <span>設定</span>
         </button>
       </nav>
 
-      <div class="sidebar-status">
-        <div class="sidebar-status-title">接続ステータス</div>
-        <div class="status-row"><span class="status-dot" id="dot-face">顔 (iPhone)</span></div>
-        <div class="status-row"><span class="status-dot" id="dot-led">緑LED (iPhone)</span></div>
-        <div class="status-row"><span class="status-dot" id="dot-gr">右手グローブ</span></div>
-        <div class="status-row"><span class="status-dot" id="dot-gl">左手グローブ</span></div>
+      <div class="sidebar-footer">
+        <div class="conn-line"><span class="conn-dot" id="dot-face">顔 (iPhone)</span></div>
+        <div class="conn-line"><span class="conn-dot" id="dot-led">緑LED</span></div>
+        <div class="conn-line"><span class="conn-dot" id="dot-gr">右手グローブ</span></div>
+        <div class="conn-line"><span class="conn-dot" id="dot-gl">左手グローブ</span></div>
       </div>
     </aside>
 
-    <!-- Minimal Top Bar -->
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="mode-pill-switch" title="操作モード切替">
-          <button id="btn-app-game">ゲーム</button>
-          <button id="btn-app-desktop">デスクトップ</button>
-        </div>
-        <input type="text" class="profile-title-input" id="profile-name-input" placeholder="プロファイル名" />
-        <span class="sync-chip" id="sync-status">同期済み</span>
+    <!-- Header -->
+    <header class="header">
+      <div class="breadcrumb">
+        <span class="crumb-mode" id="crumb-mode">ゲーム</span>
+        <span class="crumb-sep">/</span>
+        <input type="text" class="profile-name-inline" id="profile-name-input" placeholder="プロファイル名" />
+        <span class="sync-label" id="sync-status">同期済み</span>
       </div>
 
-      <div class="topbar-right">
-        <button class="sm primary" id="btn-save-profile">保存</button>
-        <div class="mode-pill-switch" title="出力モード切替">
-          <button id="btn-mode-dry">テスト</button>
-          <button id="btn-mode-live">本番</button>
+      <div class="header-actions">
+        <div class="seg" title="出力モード">
+          <button id="btn-mode-dry" class="active">テスト</button>
+          <button id="btn-mode-live">本番出力</button>
         </div>
-        <button class="sm danger" id="btn-estop">緊急停止</button>
-        <button class="sm ghost" id="btn-quit">終了</button>
+        <button class="btn-primary sm" id="btn-save-profile">保存</button>
+        <button class="btn-danger-text sm" id="btn-estop">全解放</button>
+        <button class="btn-ghost sm" id="btn-quit">終了</button>
       </div>
     </header>
 
-    <!-- Main Scrollable Content -->
+    <!-- Main Content -->
     <main class="main">
-      <!-- PAGE: REMAP (Default) -->
-      <section class="page active" id="page-remap">
-        <div class="page-head">
-          <div>
-            <h2>キー割り当て</h2>
-            <p>左のカードをクリックして、右側のパネルで「動きの条件」と「キー / クリック」を設定します。</p>
+      <!-- PAGE 1: KEY REMAP (Split View: List + Inspector) -->
+      <section class="page split-page active" id="page-remap">
+        <div class="list-pane">
+          <div class="pane-toolbar">
+            <div>
+              <h1 style="display:inline;">キー割り当て</h1>
+              <span class="pane-toolbar-sub">行を選択して右側で編集</span>
+            </div>
+            <button class="btn-subtle sm" id="btn-add-action">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              ルール追加
+            </button>
           </div>
-          <div class="row">
-            <button class="primary" id="btn-add-action">＋ ルールを追加</button>
-          </div>
+          <div id="action-list"></div>
         </div>
-        <div class="remap-layout">
-          <div class="rule-tile-list" id="action-tile-list"></div>
-          <div class="inspector" id="action-inspector"></div>
-        </div>
+        <div class="detail-pane" id="action-detail"></div>
       </section>
 
-      <!-- PAGE: AXES -->
-      <section class="page" id="page-axes">
-        <div class="page-head">
-          <div>
-            <h2>マウス移動・軸</h2>
-            <p>緑LEDの位置・ジャイロ・顔の向きなどをマウスカーソル移動やホイールに割り当てます。</p>
+      <!-- PAGE 2: MOUSE AXES (Split View: List + Inspector) -->
+      <section class="page split-page" id="page-axes">
+        <div class="list-pane">
+          <div class="pane-toolbar">
+            <div>
+              <h1 style="display:inline;">マウス軸</h1>
+              <span class="pane-toolbar-sub">連続入力からカーソル移動へ変換</span>
+            </div>
+            <button class="btn-subtle sm" id="btn-add-axis">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              軸を追加
+            </button>
           </div>
-          <button class="primary" id="btn-add-axis">＋ 軸ルールを追加</button>
+          <div id="axis-list"></div>
         </div>
-        <div class="axis-list" id="axis-rules-list"></div>
+        <div class="detail-pane" id="axis-detail"></div>
       </section>
 
-      <!-- PAGE: LIVE SENSORS -->
+      <!-- PAGE 3: LIVE SENSORS -->
       <section class="page" id="page-live">
-        <div class="page-head">
-          <div>
-            <h2>センサー確認</h2>
-            <p>グローブ5本の曲げ具合・加速度・ジャイロ、顔向き、両手LEDの位置と距離をリアルタイム表示します。</p>
-          </div>
-          <span class="sync-chip" id="live-fps-chip">iPhone FPS: 0.0</span>
-        </div>
-
-        <div class="live-grid">
-          <div class="card">
-            <div class="card-title"><h3>右手グローブ</h3><span class="muted" id="live-gr-state">未接続</span></div>
-            <div class="finger-grid" id="fingers-right"></div>
-            <div class="imu-strip">
-              <div class="imu-chip"><span class="muted">加速度 (G)</span><strong class="mono" id="imu-r-acc">0.00</strong></div>
-              <div class="imu-chip"><span class="muted">ジャイロ (deg/s)</span><strong class="mono" id="imu-r-gyr">0.0</strong></div>
+        <div class="content-wrap">
+          <div class="row-between">
+            <div class="page-title-block">
+              <h1>センサー</h1>
+              <p>グローブ・緑LED・顔のリアルタイム値</p>
             </div>
+            <span class="muted mono" id="live-fps-chip">iPhone 0.0 FPS</span>
           </div>
 
-          <div class="card">
-            <div class="card-title"><h3>左手グローブ</h3><span class="muted" id="live-gl-state">未接続</span></div>
-            <div class="finger-grid" id="fingers-left"></div>
-            <div class="imu-strip">
-              <div class="imu-chip"><span class="muted">加速度 (G)</span><strong class="mono" id="imu-l-acc">0.00</strong></div>
-              <div class="imu-chip"><span class="muted">ジャイロ (deg/s)</span><strong class="mono" id="imu-l-gyr">0.0</strong></div>
-            </div>
-          </div>
+          <div class="flat-section">
+            <div class="sensor-cols">
+              <div>
+                <div class="flat-section-head" style="margin-bottom:8px;">
+                  <h2>右手グローブ</h2>
+                  <span class="muted" id="live-gr-state">未接続</span>
+                </div>
+                <div id="meters-right"></div>
+                <div class="kv-list" style="margin-top:8px;">
+                  <div class="kv-row"><span>加速度 (合成G)</span><strong id="imu-r-acc">0.00</strong></div>
+                  <div class="kv-row"><span>ジャイロ (deg/s)</span><strong id="imu-r-gyr">0.0</strong></div>
+                </div>
+              </div>
 
-          <div class="card">
-            <div class="card-title"><h3>緑LED 2Dレーダー &amp; 距離</h3><span class="muted" id="live-led-dist">距離: --</span></div>
-            <div class="radar-wrap">
-              <svg class="radar-svg" viewBox="0 0 200 150" id="led-radar">
-                <line x1="100" y1="0" x2="100" y2="150" stroke="#222834" stroke-dasharray="3 3"/>
-                <line x1="0" y1="75" x2="200" y2="75" stroke="#222834" stroke-dasharray="3 3"/>
-                <line id="radar-link" x1="0" y1="0" x2="0" y2="0" stroke="#f5b82e" stroke-width="2" opacity="0"/>
-                <circle id="radar-left" cx="100" cy="75" r="7" fill="#34d399" opacity="0"/>
-                <circle id="radar-right" cx="100" cy="75" r="7" fill="#22c55e" opacity="0"/>
-                <circle id="radar-single" cx="100" cy="75" r="7" fill="#f5b82e" opacity="0"/>
-              </svg>
-              <div class="metric-list">
-                <div class="metric-row"><span>両手距離</span><strong id="m-led-dist">--</strong></div>
-                <div class="metric-row"><span>緑LED X / Y</span><strong id="m-led-xy">0.50 / 0.50</strong></div>
-                <div class="metric-row"><span>左手LED X / Y</span><strong id="m-led-l">--</strong></div>
-                <div class="metric-row"><span>右手LED X / Y</span><strong id="m-led-r">--</strong></div>
+              <div>
+                <div class="flat-section-head" style="margin-bottom:8px;">
+                  <h2>左手グローブ</h2>
+                  <span class="muted" id="live-gl-state">未接続</span>
+                </div>
+                <div id="meters-left"></div>
+                <div class="kv-list" style="margin-top:8px;">
+                  <div class="kv-row"><span>加速度 (合成G)</span><strong id="imu-l-acc">0.00</strong></div>
+                  <div class="kv-row"><span>ジャイロ (deg/s)</span><strong id="imu-l-gyr">0.0</strong></div>
+                </div>
               </div>
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-title"><h3>顔の向き (Yaw / Pitch / Roll)</h3><span class="muted" id="live-face-state">未検出</span></div>
-            <div class="radar-wrap">
-              <svg class="radar-svg" viewBox="0 0 200 150" id="face-radar">
-                <circle cx="100" cy="75" r="52" fill="none" stroke="#222834"/>
-                <line x1="100" y1="15" x2="100" y2="135" stroke="#222834" stroke-dasharray="3 3"/>
-                <line x1="40" y1="75" x2="160" y2="75" stroke="#222834" stroke-dasharray="3 3"/>
-                <line id="face-vec" x1="100" y1="75" x2="100" y2="75" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
-                <circle id="face-dot" cx="100" cy="75" r="6" fill="#38bdf8"/>
-              </svg>
-              <div class="metric-list">
-                <div class="metric-row"><span>Yaw (左右)</span><strong id="m-face-yaw">0.0°</strong></div>
-                <div class="metric-row"><span>Pitch (上下)</span><strong id="m-face-pitch">0.0°</strong></div>
-                <div class="metric-row"><span>Roll (傾き)</span><strong id="m-face-roll">0.0°</strong></div>
+          <div class="flat-section">
+            <div class="sensor-cols">
+              <div>
+                <div class="flat-section-head" style="margin-bottom:10px;">
+                  <h2>緑LED 位置・距離</h2>
+                  <span class="muted mono" id="live-led-dist">--</span>
+                </div>
+                <div class="radar-wrap">
+                  <svg class="radar-svg" viewBox="0 0 210 148">
+                    <line x1="105" y1="0" x2="105" y2="148" stroke="#1e1e22"/>
+                    <line x1="0" y1="74" x2="210" y2="74" stroke="#1e1e22"/>
+                    <line id="radar-link" x1="0" y1="0" x2="0" y2="0" stroke="#71717a" stroke-width="1.5" opacity="0"/>
+                    <circle id="radar-left" cx="105" cy="74" r="5" fill="#a1a1aa" opacity="0"/>
+                    <circle id="radar-right" cx="105" cy="74" r="5" fill="#f4f4f5" opacity="0"/>
+                    <circle id="radar-single" cx="105" cy="74" r="5" fill="#f4f4f5" opacity="0"/>
+                  </svg>
+                  <div class="kv-list" style="flex:1;min-width:140px;">
+                    <div class="kv-row"><span>両手距離</span><strong id="m-led-dist">--</strong></div>
+                    <div class="kv-row"><span>LED X / Y</span><strong id="m-led-xy">0.50 / 0.50</strong></div>
+                    <div class="kv-row"><span>左手 X / Y</span><strong id="m-led-l">--</strong></div>
+                    <div class="kv-row"><span>右手 X / Y</span><strong id="m-led-r">--</strong></div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="flat-section-head" style="margin-bottom:10px;">
+                  <h2>顔の向き</h2>
+                  <span class="muted" id="live-face-state">未検出</span>
+                </div>
+                <div class="radar-wrap">
+                  <svg class="radar-svg" viewBox="0 0 210 148">
+                    <circle cx="105" cy="74" r="48" fill="none" stroke="#1e1e22"/>
+                    <line x1="105" y1="18" x2="105" y2="130" stroke="#1e1e22"/>
+                    <line x1="48" y1="74" x2="162" y2="74" stroke="#1e1e22"/>
+                    <line id="face-vec" x1="105" y1="74" x2="105" y2="74" stroke="#f4f4f5" stroke-width="2" stroke-linecap="round"/>
+                    <circle id="face-dot" cx="105" cy="74" r="4" fill="#f4f4f5"/>
+                  </svg>
+                  <div class="kv-list" style="flex:1;min-width:140px;">
+                    <div class="kv-row"><span>Yaw</span><strong id="m-face-yaw">0.0°</strong></div>
+                    <div class="kv-row"><span>Pitch</span><strong id="m-face-pitch">0.0°</strong></div>
+                    <div class="kv-row"><span>Roll</span><strong id="m-face-roll">0.0°</strong></div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- PAGE: PROFILES -->
+      <!-- PAGE 4: PROFILES -->
       <section class="page" id="page-profiles">
-        <div class="page-head">
-          <div>
-            <h2 id="profiles-page-title">プロファイル一覧</h2>
-            <p>ゲームモードとデスクトップモードは別フォルダで完全に分離されています。</p>
+        <div class="content-wrap">
+          <div class="row-between">
+            <div class="page-title-block">
+              <h1 id="profiles-page-title">プロファイル</h1>
+              <p>現在のモード（ゲーム / デスクトップ）に紐づく設定ファイル一覧</p>
+            </div>
+            <div class="row">
+              <button class="btn-subtle sm" id="btn-new-profile">新規作成</button>
+              <button class="btn-primary sm" id="btn-save-as">別名で保存</button>
+            </div>
           </div>
-          <div class="row">
-            <button class="ghost" id="btn-new-profile">＋ 新規プロファイル</button>
-            <button class="primary" id="btn-save-as">別名で保存</button>
-          </div>
+          <div class="flat-list" id="profiles-list"></div>
         </div>
-        <div class="profiles-grid" id="profiles-grid"></div>
       </section>
 
-      <!-- PAGE: SETTINGS -->
+      <!-- PAGE 5: SETTINGS (Linear single-column settings) -->
       <section class="page" id="page-settings">
-        <div class="page-head">
-          <div>
-            <h2>デバイス・切替設定</h2>
-            <p>Bluetoothグローブの接続・キャリブレーション、モード切替ジェスチャー、仮想テストを管理します。</p>
-          </div>
-        </div>
-
-        <div class="settings-grid">
-          <div class="card">
-            <div class="card-title">
-              <h3>Bluetooth グローブ</h3>
-              <button class="sm ghost" id="btn-ble-rescan">再スキャン</button>
-            </div>
-            <div id="ble-devices-list"><span class="muted">状態を確認中...</span></div>
-            <div class="muted" style="margin-top:10px;">
-              <strong>iPhone送信先 (UDP 9000):</strong>
-              <pre id="ip-hint" style="margin:6px 0 0;font-family:var(--mono);font-size:11px;white-space:pre-wrap;background:#0c0e12;padding:8px;border-radius:8px;border:1px solid var(--border);"></pre>
-            </div>
+        <div class="content-wrap" style="max-width:760px;">
+          <div class="page-title-block">
+            <h1>設定</h1>
+            <p>デバイス接続・モード切替ジェスチャー・テスト</p>
           </div>
 
-          <div class="card">
-            <div class="card-title">
-              <h3>モード切替ジェスチャー</h3>
+          <div class="flat-section">
+            <div class="flat-section-head">
+              <h2>Bluetooth グローブ</h2>
+              <button class="btn-subtle sm" id="btn-ble-rescan">再スキャン</button>
+            </div>
+            <div class="flat-list" id="ble-devices-list"></div>
+          </div>
+
+          <div class="flat-section">
+            <div class="flat-section-head">
+              <h2>モード切替ジェスチャー</h2>
               <label class="row muted" style="cursor:pointer;">
                 <input type="checkbox" id="chk-gesture-toggle" checked /> 有効
               </label>
             </div>
-            <p class="muted" style="margin:0 0 10px;">ゲーム ⇔ デスクトップを自動で切り替える条件（すべて同時成立・AND）を自由に設定できます。</p>
             <div id="toggle-conditions-list"></div>
-            <div class="row-between" style="margin-top:8px;">
-              <button class="sm ghost" id="btn-add-toggle-cond">＋ 条件を追加</button>
+            <div class="row-between">
+              <button class="btn-subtle sm" id="btn-add-toggle-cond">条件追加</button>
               <div class="row muted">
                 <span>長押し(秒)</span>
-                <input type="number" id="inp-toggle-hold" min="0.3" max="5.0" step="0.1" value="1.2" style="width:66px;" />
+                <input type="number" id="inp-toggle-hold" min="0.3" max="5.0" step="0.1" value="1.2" style="width:64px;" />
                 <span>間隔(秒)</span>
-                <input type="number" id="inp-toggle-cooldown" min="0.5" max="10.0" step="0.1" value="2.5" style="width:66px;" />
+                <input type="number" id="inp-toggle-cooldown" min="0.5" max="10.0" step="0.1" value="2.5" style="width:64px;" />
+                <button class="btn-primary sm" id="btn-save-toggle">保存</button>
               </div>
             </div>
-            <button class="primary" id="btn-save-toggle" style="width:100%;margin-top:10px;">切替条件を保存</button>
-            <div class="gesture-bar"><div class="gesture-bar-fill" id="gesture-bar-fill"></div></div>
+            <div class="progress-rail"><div class="progress-fill" id="gesture-bar-fill"></div></div>
           </div>
 
-          <div class="card" style="grid-column: 1 / -1;">
-            <div class="card-title">
-              <h3>仮想テスト（実機なしで動作確認）</h3>
+          <div class="flat-section">
+            <div class="flat-section-head">
+              <h2>iPhone 送信先 (UDP 9000)</h2>
+            </div>
+            <pre id="ip-hint" style="margin:0;font-family:var(--mono);font-size:12px;color:var(--text-secondary);white-space:pre-wrap;line-height:1.6;"></pre>
+          </div>
+
+          <div class="flat-section">
+            <div class="flat-section-head">
+              <h2>仮想テスト</h2>
               <div class="row">
                 <label class="row muted" style="cursor:pointer;">
-                  <input type="checkbox" id="chk-sim-mode" /> 仮想テストを有効化
+                  <input type="checkbox" id="chk-sim-mode" /> 有効
                 </label>
-                <button class="sm ghost hidden" id="btn-sim-clear">リセット</button>
+                <button class="btn-subtle sm hidden" id="btn-sim-clear">リセット</button>
               </div>
             </div>
-            <p class="muted" style="margin:0;">スライダーを動かすと、右側のルールや下部ライブバーが即座に反応します。</p>
-            <div class="sim-grid hidden" id="sim-grid"></div>
+            <div class="sim-list hidden" id="sim-grid"></div>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Always-visible Bottom Live Output Dock -->
-    <footer class="dock">
-      <div class="dock-pressed">
-        <span class="dock-label">押下中</span>
-        <div class="row" id="dock-pressed-list"><span class="muted">なし</span></div>
+    <!-- Minimal Footer Status Bar -->
+    <footer class="footer">
+      <div class="footer-pressed">
+        <span>出力中</span>
+        <div class="row" id="dock-pressed-list"><span>なし</span></div>
       </div>
-      <div class="dock-stats" id="dock-mouse-stats">Mouse Δ(0, 0) | Total (0, 0) | Wheel 0</div>
+      <div class="mono" id="dock-mouse-stats">Δ(0, 0) · Total(0, 0) · Wheel 0</div>
     </footer>
   </div>
 
@@ -1121,7 +1110,8 @@
       appMode: "game",
       outputMode: "dry-run",
       activePage: "remap",
-      selectedRuleIdx: 0,
+      selectedActionIdx: 0,
+      selectedAxisIdx: 0,
       liveValues: {},
       liveSources: {},
       toggleConditions: [],
@@ -1155,7 +1145,7 @@
 
     const FINGER_META = [
       ["thumb", "親指"],
-      ["index", "人差"],
+      ["index", "人差し指"],
       ["middle", "中指"],
       ["ring", "薬指"],
       ["pinky", "小指"],
@@ -1163,9 +1153,9 @@
 
     const BLE_STATUS_LABELS = {
       connected: "接続済み",
-      connecting: "接続中...",
-      scanning: "検索中...",
-      idle: "待機中",
+      connecting: "接続中",
+      scanning: "検索中",
+      idle: "待機",
       disabled: "無効",
       missing_bleak: "bleak未導入",
       error: "エラー",
@@ -1187,16 +1177,12 @@
       return OUTPUT_LABELS[code] || String(code).toUpperCase();
     }
 
-    function isMouseCode(code) {
-      return code.startsWith("mouse_") || code.startsWith("wheel_");
-    }
-
     function showToast(msg, isError = false) {
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.className = "toast show" + (isError ? " err" : "");
       clearTimeout(el._timer);
-      el._timer = setTimeout(() => el.classList.remove("show"), 2600);
+      el._timer = setTimeout(() => el.classList.remove("show"), 2400);
     }
 
     async function api(path, options = {}) {
@@ -1213,8 +1199,8 @@
       const groups = [
         { key: "glove_right", label: "右手グローブ" },
         { key: "glove_left", label: "左手グローブ" },
-        { key: "led", label: "緑LED (iPhone)" },
-        { key: "face", label: "顔 (iPhone)" },
+        { key: "led", label: "緑LED" },
+        { key: "face", label: "顔" },
       ];
       return groups.map(g => {
         const opts = state.channels
@@ -1225,47 +1211,44 @@
       }).join("");
     }
 
-    function condSummaryText(conds) {
+    function condSummary(conds) {
       if (!conds || conds.length === 0) return "条件なし";
       return conds.map(c => {
-        const name = state.channelMap[c.channel]?.label || c.channel;
-        if (c.op === "between") return `${name} ${c.value}〜${c.value_max ?? c.value}`;
-        if (c.op === "outside") return `${name} ${c.value}〜${c.value_max ?? c.value}外`;
-        return `${name} ${c.op} ${c.value}`;
-      }).join(" AND ");
+        const lbl = state.channelMap[c.channel]?.label || c.channel;
+        if (c.op === "between") return `${lbl} ${c.value}..${c.value_max ?? c.value}`;
+        if (c.op === "outside") return `${lbl} !(${c.value}..${c.value_max ?? c.value})`;
+        return `${lbl} ${c.op} ${c.value}`;
+      }).join(" + ");
     }
 
-    // -----------------------------------------------------------------------
-    // Navigation & Theme
-    // -----------------------------------------------------------------------
     function setPage(page) {
       state.activePage = page;
-      document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.page === page));
       document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === `page-${page}`));
     }
 
     function updateAppModeUI(mode) {
       state.appMode = mode === "desktop" ? "desktop" : "game";
-      document.body.className = state.appMode === "desktop" ? "mode-desktop" : "mode-game";
-      document.getElementById("btn-app-game").className = state.appMode === "game" ? "active-game" : "";
-      document.getElementById("btn-app-desktop").className = state.appMode === "desktop" ? "active-desktop" : "";
+      document.getElementById("btn-app-game").classList.toggle("is-active", state.appMode === "game");
+      document.getElementById("btn-app-desktop").classList.toggle("is-active", state.appMode === "desktop");
+      document.getElementById("crumb-mode").textContent = state.appMode === "desktop" ? "デスクトップ" : "ゲーム";
       document.getElementById("profiles-page-title").textContent =
-        state.appMode === "desktop" ? "プロファイル一覧（デスクトップ）" : "プロファイル一覧（ゲーム）";
+        state.appMode === "desktop" ? "プロファイル（デスクトップ）" : "プロファイル（ゲーム）";
     }
 
     function updateOutputModeUI() {
-      document.getElementById("btn-mode-dry").className = state.outputMode === "dry-run" ? "active-dry" : "";
+      document.getElementById("btn-mode-dry").className = state.outputMode === "dry-run" ? "active" : "";
       document.getElementById("btn-mode-live").className = state.outputMode === "uinput" ? "active-live" : "";
     }
 
     let syncTimer = null;
     function scheduleApplyProfile() {
-      document.getElementById("sync-status").textContent = "反映中...";
+      document.getElementById("sync-status").textContent = "反映中";
       clearTimeout(syncTimer);
       syncTimer = setTimeout(async () => {
         try {
           await api("/api/profile", { method: "PUT", body: JSON.stringify(state.profile) });
-          document.getElementById("sync-status").textContent = "適用済み・未保存";
+          document.getElementById("sync-status").textContent = "未保存";
         } catch (err) {
           document.getElementById("sync-status").textContent = "エラー";
           showToast(err.message, true);
@@ -1274,261 +1257,254 @@
     }
 
     // -----------------------------------------------------------------------
-    // Page 1: Remap (Tile List + Right Inspector)
+    // Page 1: Action Rules (Linear List + Right Detail Pane)
     // -----------------------------------------------------------------------
-    function renderActionTiles() {
-      const list = document.getElementById("action-tile-list");
+    function renderActionList() {
+      const list = document.getElementById("action-list");
       const rules = state.profile.action_rules || [];
       document.getElementById("badge-actions").textContent = rules.length;
 
       if (rules.length === 0) {
-        list.innerHTML = `<div class="empty-box">まだルールがありません。<br/>右上の「＋ ルールを追加」から作成してください。</div>`;
-        state.selectedRuleIdx = -1;
-        renderActionInspector();
+        list.innerHTML = `<div class="empty-state">ルールがありません。「ルール追加」から登録してください。</div>`;
+        state.selectedActionIdx = -1;
+        renderActionDetail();
         return;
       }
-
-      if (state.selectedRuleIdx < 0 || state.selectedRuleIdx >= rules.length) {
-        state.selectedRuleIdx = 0;
+      if (state.selectedActionIdx < 0 || state.selectedActionIdx >= rules.length) {
+        state.selectedActionIdx = 0;
       }
 
       list.innerHTML = rules.map((r, idx) => {
-        const keycaps = (r.outputs || [])
-          .map(o => `<span class="keycap ${isMouseCode(o) ? "mouse" : ""}">${escapeAttr(outputLabel(o))}</span>`)
-          .join("") || `<span class="muted">未設定</span>`;
+        const keysHtml = (r.outputs || []).map(o => `<span class="kbd">${escapeAttr(outputLabel(o))}</span>`).join("") || `<span class="muted">未設定</span>`;
         return `
-          <div class="rule-tile ${idx === state.selectedRuleIdx ? "selected" : ""} ${r.enabled ? "" : "disabled"}" data-select-rule="${idx}" data-action-rule-id="${escapeAttr(r.id)}">
-            <div class="rule-tile-top">
-              <span class="rule-tile-name">${escapeAttr(r.name || r.id)}</span>
-              <span class="state-tag" data-act-badge="${escapeAttr(r.id)}">IDLE</span>
+          <div class="item-row ${idx === state.selectedActionIdx ? "selected" : ""} ${r.enabled ? "" : "disabled"}" data-sel-act="${idx}" data-action-rule-id="${escapeAttr(r.id)}">
+            <span class="row-indicator"></span>
+            <div class="row-primary">
+              <div class="row-title">${escapeAttr(r.name || r.id)}</div>
+              <div class="row-sub">${escapeAttr(condSummary(r.conditions))}</div>
             </div>
-            <div class="rule-tile-meta">
-              <span class="cond-summary">${escapeAttr(condSummaryText(r.conditions))}</span>
-              <div class="row" style="gap:4px;">${keycaps}</div>
-            </div>
+            <div class="row-keys">${keysHtml}</div>
+            <span class="row-mode">${r.mode}</span>
           </div>
         `;
       }).join("");
 
-      list.querySelectorAll("[data-select-rule]").forEach(el => {
-        el.addEventListener("click", () => {
-          state.selectedRuleIdx = Number(el.dataset.selectRule);
+      list.querySelectorAll("[data-sel-act]").forEach(row => {
+        row.addEventListener("click", () => {
+          state.selectedActionIdx = Number(row.dataset.selAct);
           state.capturingRuleIdx = null;
-          renderActionTiles();
-          renderActionInspector();
+          renderActionList();
         });
       });
-      renderActionInspector();
+      renderActionDetail();
     }
 
-    function renderActionInspector() {
-      const box = document.getElementById("action-inspector");
+    function renderActionDetail() {
+      const pane = document.getElementById("action-detail");
       const rules = state.profile.action_rules || [];
-      const rIdx = state.selectedRuleIdx;
+      const rIdx = state.selectedActionIdx;
       const rule = rules[rIdx];
       if (!rule) {
-        box.innerHTML = `<div class="empty-box">左のルールを選択するか、新規追加してください。</div>`;
+        pane.innerHTML = `<div class="empty-state">左のリストからルールを選択してください。</div>`;
         return;
       }
 
-      const condsHtml = (rule.conditions || []).map((cond, cIdx) => {
-        const isRange = cond.op === "between" || cond.op === "outside";
+      const condsHtml = (rule.conditions || []).map((c, cIdx) => {
+        const isRange = c.op === "between" || c.op === "outside";
         return `
-          <div class="cond-row">
-            <select data-act-cond="channel" data-c="${cIdx}">${channelOptionsHtml(cond.channel)}</select>
-            <select data-act-cond="op" data-c="${cIdx}">
-              <option value=">=" ${cond.op === ">=" ? "selected" : ""}>&gt;=</option>
-              <option value="<=" ${cond.op === "<=" ? "selected" : ""}>&lt;=</option>
-              <option value="between" ${cond.op === "between" ? "selected" : ""}>範囲内</option>
-              <option value="outside" ${cond.op === "outside" ? "selected" : ""}>範囲外</option>
+          <div class="cond-line">
+            <select data-ac="channel" data-c="${cIdx}">${channelOptionsHtml(c.channel)}</select>
+            <select data-ac="op" data-c="${cIdx}">
+              <option value=">=" ${c.op === ">=" ? "selected" : ""}>&gt;=</option>
+              <option value="<=" ${c.op === "<=" ? "selected" : ""}>&lt;=</option>
+              <option value="between" ${c.op === "between" ? "selected" : ""}>範囲内</option>
+              <option value="outside" ${c.op === "outside" ? "selected" : ""}>範囲外</option>
             </select>
-            <input type="number" step="any" value="${cond.value}" data-act-cond="value" data-c="${cIdx}" />
-            ${isRange ? `<span class="muted">〜</span><input type="number" step="any" value="${cond.value_max ?? cond.value}" data-act-cond="value_max" data-c="${cIdx}" />` : ""}
+            <input type="number" step="any" value="${c.value}" data-ac="value" data-c="${cIdx}" />
+            ${isRange ? `<input type="number" step="any" value="${c.value_max ?? c.value}" data-ac="value_max" data-c="${cIdx}" />` : ""}
             <span class="muted">余白</span>
-            <input type="number" step="any" min="0" value="${cond.hysteresis}" style="width:60px;" data-act-cond="hysteresis" data-c="${cIdx}" />
-            <button class="sm" data-grab-cond="${cIdx}">現在値</button>
-            <button class="sm ghost" data-del-cond="${cIdx}">×</button>
+            <input type="number" step="any" min="0" value="${c.hysteresis}" style="width:56px;" data-ac="hysteresis" data-c="${cIdx}" />
+            <button class="btn-subtle sm" data-agrab="${cIdx}">現在値</button>
+            <button class="btn-ghost sm" data-adel="${cIdx}" title="削除">×</button>
           </div>
         `;
       }).join("");
 
       const outTags = (rule.outputs || []).map((o, oIdx) => `
-        <span class="keycap removable ${isMouseCode(o) ? "mouse" : ""}">
-          ${escapeAttr(outputLabel(o))}
-          <button data-del-out="${oIdx}" title="削除">×</button>
-        </span>
-      `).join("") || `<span class="muted">まだキーが割り当てられていません</span>`;
+        <span class="kbd">${escapeAttr(outputLabel(o))}<button data-odel="${oIdx}">×</button></span>
+      `).join("") || `<span class="muted">未設定</span>`;
 
-      const quickBtns = QUICK_OUTPUTS.map(q =>
-        `<button class="picker-key" data-quick-out="${q}">${escapeAttr(outputLabel(q))}</button>`
-      ).join("");
-
+      const quickHtml = QUICK_OUTPUTS.map(q => `<button data-qout="${q}">${escapeAttr(outputLabel(q))}</button>`).join("");
       const allOpts = state.outputs.map(o => `<option value="${o}">${escapeAttr(outputLabel(o))} (${o})</option>`).join("");
       const capturing = state.capturingRuleIdx === rIdx;
 
-      box.innerHTML = `
-        <div class="row-between">
-          <div class="row" style="flex:1;">
-            <input type="checkbox" ${rule.enabled ? "checked" : ""} id="insp-enabled" title="有効/無効" />
-            <input type="text" id="insp-name" value="${escapeAttr(rule.name)}" style="flex:1;font-weight:700;" />
+      pane.innerHTML = `
+        <div class="detail-section">
+          <div class="row-between">
+            <label class="row muted" style="cursor:pointer;">
+              <input type="checkbox" id="d-enabled" ${rule.enabled ? "checked" : ""} /> 有効
+            </label>
+            <div class="row">
+              <button class="btn-ghost sm" id="d-dup">複製</button>
+              <button class="btn-danger-text sm" id="d-del">削除</button>
+            </div>
           </div>
-          <div class="row">
-            <button class="sm ghost" id="insp-dup">複製</button>
-            <button class="sm danger" id="insp-del">削除</button>
-          </div>
+          <input type="text" id="d-name" value="${escapeAttr(rule.name)}" placeholder="ルール名" style="font-size:14px;font-weight:600;padding:7px 10px;" />
         </div>
 
-        <div>
-          <div class="section-label">1. いつ発動するか（すべて満たす / AND）</div>
-          ${condsHtml}
-          <button class="sm ghost" id="insp-add-cond">＋ 条件を追加</button>
+        <div class="detail-section">
+          <div class="row-between">
+            <span class="detail-label">発動条件（すべて一致）</span>
+            <button class="btn-ghost sm" id="d-add-cond">追加</button>
+          </div>
+          <div>${condsHtml || `<span class="muted">条件なし</span>`}</div>
         </div>
 
-        <div>
-          <div class="section-label">2. 出力するキー / マウス</div>
-          <div class="row" style="margin-bottom:8px;">${outTags}</div>
-          <div class="row">
-            <button class="sm ${capturing ? "capturing" : "primary"}" id="insp-capture">
-              ${capturing ? "キーを押してください (Esc中止)..." : "⌨ キーを押して登録"}
+        <div class="detail-section">
+          <span class="detail-label">出力キー・クリック</span>
+          <div class="row">${outTags}</div>
+          <div class="row" style="margin-top:4px;">
+            <button class="${capturing ? "is-capturing" : "btn-subtle"} sm" id="d-capture">
+              <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h2M10 10h2M14 10h2M7 14h10"/></svg>
+              ${capturing ? "キーを入力 (Escで中止)" : "キーを押して登録"}
             </button>
-            <select id="insp-out-select">${allOpts}</select>
-            <button class="sm" id="insp-out-add">追加</button>
+            <select id="d-out-sel" style="flex:1;">${allOpts}</select>
+            <button class="btn-subtle sm" id="d-out-add">追加</button>
           </div>
-          <div class="picker-grid">${quickBtns}</div>
+          <div class="quick-list">${quickHtml}</div>
         </div>
 
-        <div>
-          <div class="section-label">3. 押し方</div>
+        <div class="detail-section">
+          <span class="detail-label">入力方式</span>
           <div class="row">
-            <select id="insp-mode">
-              <option value="hold" ${rule.mode === "hold" ? "selected" : ""}>hold（動きの間ずっと押す）</option>
-              <option value="tap" ${rule.mode === "tap" ? "selected" : ""}>tap（1回だけ短く押す）</option>
+            <select id="d-mode" style="flex:1;">
+              <option value="hold" ${rule.mode === "hold" ? "selected" : ""}>hold（押しっぱなし）</option>
+              <option value="tap" ${rule.mode === "tap" ? "selected" : ""}>tap（単発）</option>
             </select>
-            ${rule.mode === "tap" ? `
-              <span class="muted">押下(ms)</span>
-              <input type="number" min="10" step="10" id="insp-tap-ms" value="${rule.tap_ms}" style="width:72px;" />
-              <span class="muted">間隔(ms)</span>
-              <input type="number" min="0" step="10" id="insp-cd-ms" value="${rule.cooldown_ms}" style="width:72px;" />
-            ` : ""}
           </div>
+          ${rule.mode === "tap" ? `
+            <div class="form-grid">
+              <div class="field"><label>押下時間 (ms)</label><input type="number" min="10" step="10" id="d-tap" value="${rule.tap_ms}" /></div>
+              <div class="field"><label>クールダウン (ms)</label><input type="number" min="0" step="10" id="d-cd" value="${rule.cooldown_ms}" /></div>
+            </div>
+          ` : ""}
         </div>
       `;
 
-      box.querySelector("#insp-enabled").addEventListener("change", (e) => {
+      pane.querySelector("#d-enabled").addEventListener("change", (e) => {
         rule.enabled = e.target.checked;
-        renderActionTiles();
+        renderActionList();
         scheduleApplyProfile();
       });
-      box.querySelector("#insp-name").addEventListener("input", (e) => {
+      pane.querySelector("#d-name").addEventListener("input", (e) => {
         rule.name = e.target.value;
-        const tileName = document.querySelector(`.rule-tile[data-select-rule="${rIdx}"] .rule-tile-name`);
-        if (tileName) tileName.textContent = rule.name || rule.id;
+        const rowTitle = document.querySelector(`.item-row[data-sel-act="${rIdx}"] .row-title`);
+        if (rowTitle) rowTitle.textContent = rule.name || rule.id;
         scheduleApplyProfile();
       });
-      box.querySelector("#insp-dup").addEventListener("click", () => {
+      pane.querySelector("#d-dup").addEventListener("click", () => {
         const copy = JSON.parse(JSON.stringify(rule));
         copy.id = uid("rule");
         copy.name = `${rule.name} (コピー)`;
         state.profile.action_rules.push(copy);
-        state.selectedRuleIdx = state.profile.action_rules.length - 1;
-        renderActionTiles();
+        state.selectedActionIdx = state.profile.action_rules.length - 1;
+        renderActionList();
         scheduleApplyProfile();
       });
-      box.querySelector("#insp-del").addEventListener("click", () => {
+      pane.querySelector("#d-del").addEventListener("click", () => {
         state.profile.action_rules.splice(rIdx, 1);
-        state.selectedRuleIdx = Math.max(0, rIdx - 1);
-        renderActionTiles();
+        state.selectedActionIdx = Math.max(0, rIdx - 1);
+        renderActionList();
         scheduleApplyProfile();
       });
-      box.querySelector("#insp-add-cond").addEventListener("click", () => {
+      pane.querySelector("#d-add-cond").addEventListener("click", () => {
         rule.conditions.push({ channel: "glove.right.index", op: ">=", value: 0.7, hysteresis: 0.12 });
-        renderActionTiles();
+        renderActionList();
         scheduleApplyProfile();
       });
-      box.querySelectorAll("[data-act-cond]").forEach(el => {
+      pane.querySelectorAll("[data-ac]").forEach(el => {
         const ev = el.type === "number" ? "input" : "change";
         el.addEventListener(ev, () => {
           const c = Number(el.dataset.c);
-          const f = el.dataset.actCond;
+          const f = el.dataset.ac;
           const cond = rule.conditions[c];
           if (f === "channel") {
             cond.channel = el.value;
             const spec = state.channelMap[el.value];
-            if (spec) {
-              cond.value = spec.default_threshold;
-              cond.hysteresis = spec.default_hysteresis;
-            }
-            renderActionTiles();
+            if (spec) { cond.value = spec.default_threshold; cond.hysteresis = spec.default_hysteresis; }
+            renderActionList();
           } else if (f === "op") {
             cond.op = el.value;
             if ((el.value === "between" || el.value === "outside") && cond.value_max == null) {
               cond.value_max = Number((cond.value + 0.2).toFixed(2));
             }
-            renderActionTiles();
+            renderActionList();
           } else {
             cond[f] = parseFloat(el.value) || 0;
+            const sub = document.querySelector(`.item-row[data-sel-act="${rIdx}"] .row-sub`);
+            if (sub) sub.textContent = condSummary(rule.conditions);
           }
           scheduleApplyProfile();
         });
       });
-      box.querySelectorAll("[data-grab-cond]").forEach(btn => {
+      pane.querySelectorAll("[data-agrab]").forEach(btn => {
         btn.addEventListener("click", () => {
-          const cond = rule.conditions[Number(btn.dataset.grabCond)];
+          const cond = rule.conditions[Number(btn.dataset.agrab)];
           cond.value = Number((state.liveValues[cond.channel] ?? 0).toFixed(3));
-          renderActionTiles();
+          renderActionList();
           scheduleApplyProfile();
           showToast(`現在値 (${cond.value}) を設定しました`);
         });
       });
-      box.querySelectorAll("[data-del-cond]").forEach(btn => {
+      pane.querySelectorAll("[data-adel]").forEach(btn => {
         btn.addEventListener("click", () => {
-          rule.conditions.splice(Number(btn.dataset.delCond), 1);
-          renderActionTiles();
+          rule.conditions.splice(Number(btn.dataset.adel), 1);
+          renderActionList();
           scheduleApplyProfile();
         });
       });
-      box.querySelectorAll("[data-del-out]").forEach(btn => {
+      pane.querySelectorAll("[data-odel]").forEach(btn => {
         btn.addEventListener("click", () => {
-          rule.outputs.splice(Number(btn.dataset.delOut), 1);
-          renderActionTiles();
+          rule.outputs.splice(Number(btn.dataset.odel), 1);
+          renderActionList();
           scheduleApplyProfile();
         });
       });
-      box.querySelectorAll("[data-quick-out]").forEach(btn => {
+      pane.querySelectorAll("[data-qout]").forEach(btn => {
         btn.addEventListener("click", () => {
-          const code = btn.dataset.quickOut;
+          const code = btn.dataset.qout;
           if (!rule.outputs.includes(code)) {
             rule.outputs.push(code);
-            renderActionTiles();
+            renderActionList();
             scheduleApplyProfile();
           }
         });
       });
-      box.querySelector("#insp-out-add").addEventListener("click", () => {
-        const code = box.querySelector("#insp-out-select").value;
+      pane.querySelector("#d-out-add").addEventListener("click", () => {
+        const code = pane.querySelector("#d-out-sel").value;
         if (code && !rule.outputs.includes(code)) {
           rule.outputs.push(code);
-          renderActionTiles();
+          renderActionList();
           scheduleApplyProfile();
         }
       });
-      box.querySelector("#insp-capture").addEventListener("click", () => {
+      pane.querySelector("#d-capture").addEventListener("click", () => {
         state.capturingRuleIdx = capturing ? null : rIdx;
-        renderActionInspector();
+        renderActionDetail();
       });
-      box.querySelector("#insp-mode").addEventListener("change", (e) => {
+      pane.querySelector("#d-mode").addEventListener("change", (e) => {
         rule.mode = e.target.value;
-        renderActionInspector();
+        renderActionList();
         scheduleApplyProfile();
       });
-      const tapEl = box.querySelector("#insp-tap-ms");
+      const tapEl = pane.querySelector("#d-tap");
       if (tapEl) tapEl.addEventListener("input", (e) => { rule.tap_ms = Number(e.target.value) || 80; scheduleApplyProfile(); });
-      const cdEl = box.querySelector("#insp-cd-ms");
+      const cdEl = pane.querySelector("#d-cd");
       if (cdEl) cdEl.addEventListener("input", (e) => { rule.cooldown_ms = Number(e.target.value) || 0; scheduleApplyProfile(); });
     }
 
     // -----------------------------------------------------------------------
-    // Page 2: Axis Rules with SVG Response Curve
+    // Page 2: Axis Rules (Linear Split View)
     // -----------------------------------------------------------------------
     function buildCurvePath(deadzone, curve) {
       const dz = Math.max(0, Math.min(0.8, deadzone));
@@ -1540,143 +1516,177 @@
           const norm = (x - dz) / Math.max(0.05, 1 - dz);
           y = Math.min(1, Math.pow(norm, Math.max(0.2, Math.min(4, curve || 1.2))));
         }
-        pts.push(`${(12 + x * 116).toFixed(1)},${(102 - y * 86).toFixed(1)}`);
+        pts.push(`${(12 + x * 126).toFixed(1)},${(96 - y * 80).toFixed(1)}`);
       }
       return "M " + pts.join(" L ");
     }
 
-    function renderAxisRules() {
-      const list = document.getElementById("axis-rules-list");
+    function targetLabel(t) {
+      return t === "mouse_x" ? "マウスX" : t === "mouse_y" ? "マウスY" : "ホイール";
+    }
+
+    function renderAxisList() {
+      const list = document.getElementById("axis-list");
       const axes = state.profile.axis_rules || [];
       document.getElementById("badge-axes").textContent = axes.length;
 
       if (axes.length === 0) {
-        list.innerHTML = `<div class="empty-box" style="grid-column:1/-1;">軸ルールがありません。「＋ 軸ルールを追加」を押してください。</div>`;
+        list.innerHTML = `<div class="empty-state">軸ルールがありません。「軸を追加」から登録してください。</div>`;
+        state.selectedAxisIdx = -1;
+        renderAxisDetail();
         return;
       }
+      if (state.selectedAxisIdx < 0 || state.selectedAxisIdx >= axes.length) {
+        state.selectedAxisIdx = 0;
+      }
 
-      list.innerHTML = axes.map((axis, idx) => {
-        const spec = state.channelMap[axis.channel];
-        const span = spec ? Math.max(spec.max - spec.min, 0.01) / 2 : 1;
-        const dzNorm = Math.min(0.8, (axis.deadzone || 0) / span);
-        const path = buildCurvePath(dzNorm, axis.curve);
+      list.innerHTML = axes.map((a, idx) => {
+        const chName = state.channelMap[a.channel]?.label || a.channel;
         return `
-          <div class="card" data-axis-rule-id="${escapeAttr(axis.id)}" style="${axis.enabled ? "" : "opacity:0.55;"}">
-            <div class="card-title">
-              <div class="row" style="flex:1;">
-                <input type="checkbox" ${axis.enabled ? "checked" : ""} data-axis-f="enabled" data-a="${idx}" />
-                <input type="text" value="${escapeAttr(axis.name)}" data-axis-f="name" data-a="${idx}" style="flex:1;font-weight:700;" />
-              </div>
-              <span class="state-tag" data-axis-badge="${escapeAttr(axis.id)}">IDLE</span>
-              <button class="sm danger" data-del-axis="${idx}">削除</button>
+          <div class="item-row ${idx === state.selectedAxisIdx ? "selected" : ""} ${a.enabled ? "" : "disabled"}" data-sel-axis="${idx}" data-axis-rule-id="${escapeAttr(a.id)}">
+            <span class="row-indicator"></span>
+            <div class="row-primary">
+              <div class="row-title">${escapeAttr(a.name || a.id)}</div>
+              <div class="row-sub">${escapeAttr(chName)} · 感度 ${a.sensitivity} · DZ ${a.deadzone}</div>
             </div>
-            <div class="axis-card-body">
-              <svg class="curve-svg" viewBox="0 0 140 116">
-                <line x1="12" y1="102" x2="128" y2="102" stroke="#2a303d"/>
-                <line x1="12" y1="16" x2="12" y2="102" stroke="#2a303d"/>
-                <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"/>
-                <text x="14" y="12" fill="#6b7280" font-size="9">出力速度</text>
-                <text x="90" y="113" fill="#6b7280" font-size="9">傾き量</text>
-              </svg>
-              <div class="field-grid">
-                <div class="field">
-                  <label>入力センサー</label>
-                  <select data-axis-f="channel" data-a="${idx}">${channelOptionsHtml(axis.channel)}</select>
-                </div>
-                <div class="field">
-                  <label>出力先</label>
-                  <select data-axis-f="target" data-a="${idx}">
-                    <option value="mouse_x" ${axis.target === "mouse_x" ? "selected" : ""}>マウス左右 (X)</option>
-                    <option value="mouse_y" ${axis.target === "mouse_y" ? "selected" : ""}>マウス上下 (Y)</option>
-                    <option value="mouse_wheel" ${axis.target === "mouse_wheel" ? "selected" : ""}>ホイール</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>中心値 <button class="sm ghost" style="padding:0 5px;" data-axis-center="${idx}">現在</button></label>
-                  <input type="number" step="any" value="${axis.center}" data-axis-f="center" data-a="${idx}" />
-                </div>
-                <div class="field">
-                  <label>デッドゾーン</label>
-                  <input type="number" step="any" min="0" value="${axis.deadzone}" data-axis-f="deadzone" data-a="${idx}" />
-                </div>
-                <div class="field">
-                  <label>感度</label>
-                  <input type="number" step="any" min="0" value="${axis.sensitivity}" data-axis-f="sensitivity" data-a="${idx}" />
-                </div>
-                <div class="field">
-                  <label>カーブ (1.0=線形)</label>
-                  <input type="number" step="0.1" min="0.2" max="4" value="${axis.curve}" data-axis-f="curve" data-a="${idx}" />
-                </div>
-                <div class="field">
-                  <label>最大速度</label>
-                  <input type="number" step="50" min="10" value="${axis.max_speed}" data-axis-f="max_speed" data-a="${idx}" />
-                </div>
-                <div class="field" style="justify-content:flex-end;">
-                  <label class="row" style="cursor:pointer;padding:6px 0;">
-                    <input type="checkbox" ${axis.invert ? "checked" : ""} data-axis-f="invert" data-a="${idx}" /> 軸を反転
-                  </label>
-                </div>
-              </div>
-            </div>
+            <div class="row-keys"><span class="kbd">${targetLabel(a.target)}</span></div>
+            <span class="row-mode">${a.invert ? "反転" : "通常"}</span>
           </div>
         `;
       }).join("");
 
-      list.querySelectorAll("[data-axis-f]").forEach(el => {
-        const ev = el.type === "text" || el.type === "number" ? "input" : "change";
-        el.addEventListener(ev, () => {
-          const a = Number(el.dataset.a);
-          const f = el.dataset.axisF;
-          const axis = state.profile.axis_rules[a];
-          if (f === "enabled" || f === "invert") {
-            axis[f] = el.checked;
-            if (f === "enabled") renderAxisRules();
-          } else if (["center", "deadzone", "sensitivity", "curve", "max_speed"].includes(f)) {
-            axis[f] = parseFloat(el.value) || 0;
-            if (f === "deadzone" || f === "curve") {
-              const svgPath = list.querySelector(`[data-axis-rule-id="${CSS.escape(axis.id)}"] path`);
-              const spec = state.channelMap[axis.channel];
-              const span = spec ? Math.max(spec.max - spec.min, 0.01) / 2 : 1;
-              if (svgPath) svgPath.setAttribute("d", buildCurvePath(Math.min(0.8, axis.deadzone / span), axis.curve));
-            }
-          } else {
-            axis[f] = el.value;
-            if (f === "channel") renderAxisRules();
-          }
-          scheduleApplyProfile();
+      list.querySelectorAll("[data-sel-axis]").forEach(row => {
+        row.addEventListener("click", () => {
+          state.selectedAxisIdx = Number(row.dataset.selAxis);
+          renderAxisList();
         });
       });
+      renderAxisDetail();
+    }
 
-      list.querySelectorAll("[data-axis-center]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const axis = state.profile.axis_rules[Number(btn.dataset.axisCenter)];
-          axis.center = Number((state.liveValues[axis.channel] ?? 0).toFixed(3));
-          renderAxisRules();
-          scheduleApplyProfile();
-          showToast(`中心値を ${axis.center} に設定しました`);
-        });
+    function renderAxisDetail() {
+      const pane = document.getElementById("axis-detail");
+      const axes = state.profile.axis_rules || [];
+      const aIdx = state.selectedAxisIdx;
+      const axis = axes[aIdx];
+      if (!axis) {
+        pane.innerHTML = `<div class="empty-state">左のリストから軸ルールを選択してください。</div>`;
+        return;
+      }
+
+      const spec = state.channelMap[axis.channel];
+      const span = spec ? Math.max(spec.max - spec.min, 0.01) / 2 : 1;
+      const path = buildCurvePath(Math.min(0.8, (axis.deadzone || 0) / span), axis.curve);
+
+      pane.innerHTML = `
+        <div class="detail-section">
+          <div class="row-between">
+            <label class="row muted" style="cursor:pointer;">
+              <input type="checkbox" id="ax-enabled" ${axis.enabled ? "checked" : ""} /> 有効
+            </label>
+            <button class="btn-danger-text sm" id="ax-del">削除</button>
+          </div>
+          <input type="text" id="ax-name" value="${escapeAttr(axis.name)}" style="font-size:14px;font-weight:600;padding:7px 10px;" />
+        </div>
+
+        <div class="detail-section">
+          <span class="detail-label">応答カーブ</span>
+          <div class="curve-box">
+            <svg class="curve-svg" viewBox="0 0 150 110">
+              <line x1="12" y1="96" x2="138" y2="96" stroke="#232327"/>
+              <line x1="12" y1="14" x2="12" y2="96" stroke="#232327"/>
+              <path id="ax-curve-path" d="${path}" fill="none" stroke="#f4f4f5" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            <div class="field" style="flex:1;">
+              <label>出力先</label>
+              <select id="ax-target">
+                <option value="mouse_x" ${axis.target === "mouse_x" ? "selected" : ""}>マウス左右 (X)</option>
+                <option value="mouse_y" ${axis.target === "mouse_y" ? "selected" : ""}>マウス上下 (Y)</option>
+                <option value="mouse_wheel" ${axis.target === "mouse_wheel" ? "selected" : ""}>ホイール</option>
+              </select>
+              <label class="row" style="cursor:pointer;margin-top:8px;">
+                <input type="checkbox" id="ax-invert" ${axis.invert ? "checked" : ""} /> 軸を反転
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="field">
+            <label>入力センサー</label>
+            <select id="ax-channel">${channelOptionsHtml(axis.channel)}</select>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>中心値 <button class="btn-ghost sm" style="padding:0 4px;" id="ax-center-now">現在値</button></label>
+              <input type="number" step="any" id="ax-center" value="${axis.center}" />
+            </div>
+            <div class="field">
+              <label>デッドゾーン</label>
+              <input type="number" step="any" min="0" id="ax-dz" value="${axis.deadzone}" />
+            </div>
+            <div class="field">
+              <label>感度</label>
+              <input type="number" step="any" min="0" id="ax-sens" value="${axis.sensitivity}" />
+            </div>
+            <div class="field">
+              <label>カーブ</label>
+              <input type="number" step="0.1" min="0.2" max="4" id="ax-curve" value="${axis.curve}" />
+            </div>
+            <div class="field">
+              <label>最大速度</label>
+              <input type="number" step="50" min="10" id="ax-max" value="${axis.max_speed}" />
+            </div>
+          </div>
+        </div>
+      `;
+
+      const redrawCurve = () => {
+        const p = pane.querySelector("#ax-curve-path");
+        const sp = state.channelMap[axis.channel];
+        const s = sp ? Math.max(sp.max - sp.min, 0.01) / 2 : 1;
+        if (p) p.setAttribute("d", buildCurvePath(Math.min(0.8, (axis.deadzone || 0) / s), axis.curve));
+      };
+
+      pane.querySelector("#ax-enabled").addEventListener("change", (e) => { axis.enabled = e.target.checked; renderAxisList(); scheduleApplyProfile(); });
+      pane.querySelector("#ax-name").addEventListener("input", (e) => {
+        axis.name = e.target.value;
+        const t = document.querySelector(`.item-row[data-sel-axis="${aIdx}"] .row-title`);
+        if (t) t.textContent = axis.name || axis.id;
+        scheduleApplyProfile();
       });
-
-      list.querySelectorAll("[data-del-axis]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          state.profile.axis_rules.splice(Number(btn.dataset.delAxis), 1);
-          renderAxisRules();
-          scheduleApplyProfile();
-        });
+      pane.querySelector("#ax-del").addEventListener("click", () => {
+        state.profile.axis_rules.splice(aIdx, 1);
+        state.selectedAxisIdx = Math.max(0, aIdx - 1);
+        renderAxisList();
+        scheduleApplyProfile();
+      });
+      pane.querySelector("#ax-channel").addEventListener("change", (e) => { axis.channel = e.target.value; renderAxisList(); scheduleApplyProfile(); });
+      pane.querySelector("#ax-target").addEventListener("change", (e) => { axis.target = e.target.value; renderAxisList(); scheduleApplyProfile(); });
+      pane.querySelector("#ax-invert").addEventListener("change", (e) => { axis.invert = e.target.checked; renderAxisList(); scheduleApplyProfile(); });
+      pane.querySelector("#ax-center").addEventListener("input", (e) => { axis.center = parseFloat(e.target.value) || 0; scheduleApplyProfile(); });
+      pane.querySelector("#ax-dz").addEventListener("input", (e) => { axis.deadzone = parseFloat(e.target.value) || 0; redrawCurve(); scheduleApplyProfile(); });
+      pane.querySelector("#ax-sens").addEventListener("input", (e) => { axis.sensitivity = parseFloat(e.target.value) || 0; scheduleApplyProfile(); });
+      pane.querySelector("#ax-curve").addEventListener("input", (e) => { axis.curve = parseFloat(e.target.value) || 1; redrawCurve(); scheduleApplyProfile(); });
+      pane.querySelector("#ax-max").addEventListener("input", (e) => { axis.max_speed = parseFloat(e.target.value) || 100; scheduleApplyProfile(); });
+      pane.querySelector("#ax-center-now").addEventListener("click", () => {
+        axis.center = Number((state.liveValues[axis.channel] ?? 0).toFixed(3));
+        pane.querySelector("#ax-center").value = axis.center;
+        scheduleApplyProfile();
+        showToast(`中心値を ${axis.center} に設定しました`);
       });
     }
 
     // -----------------------------------------------------------------------
-    // Page 3: Live Sensor Visualizations
+    // Page 3: Sensors
     // -----------------------------------------------------------------------
-    function buildFingerBars() {
+    function buildSensorMeters() {
       for (const side of ["right", "left"]) {
-        const el = document.getElementById(`fingers-${side}`);
-        el.innerHTML = FINGER_META.map(([key, label]) => `
-          <div class="finger-col">
-            <span class="finger-val" data-fval="${side}.${key}">0.00</span>
-            <div class="finger-track"><div class="finger-fill" data-fbar="${side}.${key}"></div></div>
-            <span class="finger-lbl">${label}</span>
+        document.getElementById(`meters-${side}`).innerHTML = FINGER_META.map(([key, label]) => `
+          <div class="meter-row">
+            <span class="muted">${label}</span>
+            <div class="meter-track"><div class="meter-fill" data-fbar="${side}.${key}"></div></div>
+            <span class="meter-val" data-fval="${side}.${key}">0.00</span>
           </div>
         `).join("");
       }
@@ -1685,26 +1695,23 @@
     function updateLiveVisuals() {
       const v = state.liveValues;
       const s = state.liveSources;
-
       for (const side of ["right", "left"]) {
         for (const [key] of FINGER_META) {
           const val = Math.max(0, Math.min(1, v[`glove.${side}.${key}`] ?? 0));
           const valEl = document.querySelector(`[data-fval="${side}.${key}"]`);
           const barEl = document.querySelector(`[data-fbar="${side}.${key}"]`);
           if (valEl) valEl.textContent = val.toFixed(2);
-          if (barEl) barEl.style.height = `${Math.round(val * 100)}%`;
+          if (barEl) barEl.style.width = `${Math.round(val * 100)}%`;
         }
       }
-
       document.getElementById("live-gr-state").textContent = s.glove_right_ok ? "接続中" : "未接続";
       document.getElementById("live-gl-state").textContent = s.glove_left_ok ? "接続中" : "未接続";
       document.getElementById("imu-r-acc").textContent = (v["glove.right.accel_mag"] ?? 0).toFixed(2);
       document.getElementById("imu-r-gyr").textContent = (v["glove.right.gyro_mag"] ?? 0).toFixed(1);
       document.getElementById("imu-l-acc").textContent = (v["glove.left.accel_mag"] ?? 0).toFixed(2);
       document.getElementById("imu-l-gyr").textContent = (v["glove.left.gyro_mag"] ?? 0).toFixed(1);
-      document.getElementById("live-fps-chip").textContent = `iPhone FPS: ${(s.iphone_fps ?? 0).toFixed(1)}`;
+      document.getElementById("live-fps-chip").textContent = `iPhone ${(s.iphone_fps ?? 0).toFixed(1)} FPS`;
 
-      // LED 2D Radar
       const rL = document.getElementById("radar-left");
       const rR = document.getElementById("radar-right");
       const rS = document.getElementById("radar-single");
@@ -1712,25 +1719,22 @@
       const both = !!(s.led_left_ok && s.led_right_ok);
 
       if (both) {
-        const lx = (v["led.left.x"] ?? 0.5) * 200;
-        const ly = (v["led.left.y"] ?? 0.5) * 150;
-        const rx = (v["led.right.x"] ?? 0.5) * 200;
-        const ry = (v["led.right.y"] ?? 0.5) * 150;
+        const lx = (v["led.left.x"] ?? 0.5) * 210;
+        const ly = (v["led.left.y"] ?? 0.5) * 148;
+        const rx = (v["led.right.x"] ?? 0.5) * 210;
+        const ry = (v["led.right.y"] ?? 0.5) * 148;
         rL.setAttribute("cx", lx); rL.setAttribute("cy", ly); rL.setAttribute("opacity", "1");
         rR.setAttribute("cx", rx); rR.setAttribute("cy", ry); rR.setAttribute("opacity", "1");
         rLink.setAttribute("x1", lx); rLink.setAttribute("y1", ly);
-        rLink.setAttribute("x2", rx); rLink.setAttribute("y2", ry); rLink.setAttribute("opacity", "0.9");
+        rLink.setAttribute("x2", rx); rLink.setAttribute("y2", ry); rLink.setAttribute("opacity", "1");
         rS.setAttribute("opacity", "0");
         document.getElementById("m-led-dist").textContent = (v["led.distance"] ?? 0).toFixed(3);
-        document.getElementById("live-led-dist").textContent = `距離: ${(v["led.distance"] ?? 0).toFixed(3)}`;
+        document.getElementById("live-led-dist").textContent = `距離 ${(v["led.distance"] ?? 0).toFixed(3)}`;
         document.getElementById("m-led-l").textContent = `${(v["led.left.x"] ?? 0).toFixed(2)} / ${(v["led.left.y"] ?? 0).toFixed(2)}`;
         document.getElementById("m-led-r").textContent = `${(v["led.right.x"] ?? 0).toFixed(2)} / ${(v["led.right.y"] ?? 0).toFixed(2)}`;
       } else {
-        rL.setAttribute("opacity", "0");
-        rR.setAttribute("opacity", "0");
-        rLink.setAttribute("opacity", "0");
-        rS.setAttribute("cx", (v["led.x"] ?? 0.5) * 200);
-        rS.setAttribute("cy", (v["led.y"] ?? 0.5) * 150);
+        rL.setAttribute("opacity", "0"); rR.setAttribute("opacity", "0"); rLink.setAttribute("opacity", "0");
+        rS.setAttribute("cx", (v["led.x"] ?? 0.5) * 210); rS.setAttribute("cy", (v["led.y"] ?? 0.5) * 148);
         rS.setAttribute("opacity", s.led_ok ? "1" : "0");
         document.getElementById("m-led-dist").textContent = "--";
         document.getElementById("live-led-dist").textContent = s.led_ok ? "1点検出" : "未検出";
@@ -1739,12 +1743,11 @@
       }
       document.getElementById("m-led-xy").textContent = `${(v["led.x"] ?? 0.5).toFixed(2)} / ${(v["led.y"] ?? 0.5).toFixed(2)}`;
 
-      // Face orientation gauge
       const yaw = v["face.yaw"] ?? 0;
       const pitch = v["face.pitch"] ?? 0;
       const roll = v["face.roll"] ?? 0;
-      const fx = 100 + Math.max(-1, Math.min(1, yaw / 45)) * 46;
-      const fy = 75 - Math.max(-1, Math.min(1, pitch / 35)) * 46;
+      const fx = 105 + Math.max(-1, Math.min(1, yaw / 45)) * 44;
+      const fy = 74 - Math.max(-1, Math.min(1, pitch / 35)) * 44;
       document.getElementById("face-vec").setAttribute("x2", fx);
       document.getElementById("face-vec").setAttribute("y2", fy);
       document.getElementById("face-dot").setAttribute("cx", fx);
@@ -1756,38 +1759,40 @@
     }
 
     // -----------------------------------------------------------------------
-    // Page 4: Profiles Grid
+    // Page 4: Profiles (Flat Hairline List)
     // -----------------------------------------------------------------------
-    function renderProfilesGrid() {
-      const grid = document.getElementById("profiles-grid");
+    function renderProfilesList() {
+      const el = document.getElementById("profiles-list");
       const activeId = state.profile.profile_id;
       if (!state.profiles || state.profiles.length === 0) {
-        grid.innerHTML = `<div class="empty-box" style="grid-column:1/-1;">プロファイルがありません。</div>`;
+        el.innerHTML = `<div class="empty-state">プロファイルがありません。</div>`;
         return;
       }
-      grid.innerHTML = state.profiles.map(p => `
-        <div class="profile-card ${p.id === activeId ? "active" : ""}" data-load-prof="${escapeAttr(p.id)}">
-          <div class="profile-card-bar"></div>
-          <div style="font-weight:800;font-size:14px;">${escapeAttr(p.name)}</div>
-          <div class="row-between">
-            <span class="muted mono">${escapeAttr(p.id)}</span>
-            <span class="state-tag">${p.id === activeId ? "使用中" : "切替"}</span>
+      el.innerHTML = state.profiles.map(p => `
+        <div class="flat-row clickable ${p.id === activeId ? "is-current" : ""}" data-load-prof="${escapeAttr(p.id)}">
+          <div>
+            <div style="font-weight:500;">${escapeAttr(p.name)}</div>
+            <div class="muted mono">${escapeAttr(p.id)}.json</div>
           </div>
+          <span class="muted">${p.id === activeId ? "使用中" : "切替"}</span>
         </div>
       `).join("");
-      grid.querySelectorAll("[data-load-prof]").forEach(card => {
-        card.addEventListener("click", async () => {
+
+      el.querySelectorAll("[data-load-prof]").forEach(row => {
+        row.addEventListener("click", async () => {
           try {
             const loaded = await api("/api/profiles/load", {
               method: "POST",
-              body: JSON.stringify({ profile_id: card.dataset.loadProf }),
+              body: JSON.stringify({ profile_id: row.dataset.loadProf }),
             });
             state.profile = loaded;
+            state.selectedActionIdx = 0;
+            state.selectedAxisIdx = 0;
             document.getElementById("profile-name-input").value = loaded.name || "";
-            document.getElementById("sync-status").textContent = "読み込み済み";
-            renderProfilesGrid();
-            renderActionTiles();
-            renderAxisRules();
+            document.getElementById("sync-status").textContent = "同期済み";
+            renderProfilesList();
+            renderActionList();
+            renderAxisList();
             showToast(`「${loaded.name}」を読み込みました`);
           } catch (err) {
             showToast(err.message, true);
@@ -1797,7 +1802,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Page 5: BLE, Custom Gesture Toggle, Simulator
+    // Page 5: Settings (BLE, Custom Gesture Toggle, Simulator)
     // -----------------------------------------------------------------------
     function renderBlePanel(ble) {
       const el = document.getElementById("ble-devices-list");
@@ -1808,7 +1813,7 @@
       state.lastBleSig = sig;
 
       if (!ble.enabled) {
-        el.innerHTML = `<span class="muted">内蔵BLE無効 (--no-ble)。UDP 9001 待機中。</span>`;
+        el.innerHTML = `<div class="flat-row"><span class="muted">内蔵BLE無効 (--no-ble)</span></div>`;
         return;
       }
 
@@ -1817,19 +1822,18 @@
         const ok = d.status === "connected";
         const sideLbl = d.side === "left" ? "左手" : "右手";
         return `
-          <div class="ble-row ${ok ? "connected" : ""}">
+          <div class="flat-row">
             <div>
-              <strong>${escapeAttr(d.name)}</strong>
-              <span class="muted">(${sideLbl}・${st})</span>
-              ${d.error ? `<div class="muted" style="color:#fca5a5;">${escapeAttr(d.error)}</div>` : ""}
+              <div style="font-weight:500;">${escapeAttr(d.name)} <span class="muted">(${sideLbl} · ${st})</span></div>
+              ${d.error ? `<div class="muted" style="color:var(--danger);">${escapeAttr(d.error)}</div>` : ""}
             </div>
             ${ok ? `
-              <div class="row" style="gap:5px;">
-                <button class="sm" data-ble-cmd="${escapeAttr(d.name)}:SHOT">振動</button>
-                <button class="sm ghost" data-ble-cmd="${escapeAttr(d.name)}:o">パー(o)</button>
-                <button class="sm ghost" data-ble-cmd="${escapeAttr(d.name)}:b">グー(b)</button>
+              <div class="row">
+                <button class="btn-subtle sm" data-ble-cmd="${escapeAttr(d.name)}:SHOT">振動テスト</button>
+                <button class="btn-subtle sm" data-ble-cmd="${escapeAttr(d.name)}:o">パー登録</button>
+                <button class="btn-subtle sm" data-ble-cmd="${escapeAttr(d.name)}:b">グー登録</button>
               </div>
-            ` : ""}
+            ` : `<span class="muted">${st}</span>`}
           </div>
         `;
       }).join("");
@@ -1839,10 +1843,8 @@
           const [target, command] = btn.dataset.bleCmd.split(":");
           try {
             await api("/api/ble/command", { method: "POST", body: JSON.stringify({ target, command }) });
-            showToast(`${target} へ "${command}" を送信しました`);
-          } catch (err) {
-            showToast(err.message, true);
-          }
+            showToast(`${target} へ ${command} を送信しました`);
+          } catch (err) { showToast(err.message, true); }
         });
       });
     }
@@ -1851,41 +1853,38 @@
       const container = document.getElementById("toggle-conditions-list");
       const conds = state.toggleConditions || [];
       if (conds.length === 0) {
-        container.innerHTML = `<div class="muted">条件なし（「＋ 条件を追加」を押してください）</div>`;
+        container.innerHTML = `<div class="muted">条件なし</div>`;
         return;
       }
       container.innerHTML = conds.map((c, idx) => {
         const isRange = c.op === "between" || c.op === "outside";
         return `
-          <div class="cond-row">
-            <select data-tcond="channel" data-i="${idx}">${channelOptionsHtml(c.channel)}</select>
-            <select data-tcond="op" data-i="${idx}">
+          <div class="cond-line">
+            <select data-tc="channel" data-i="${idx}">${channelOptionsHtml(c.channel)}</select>
+            <select data-tc="op" data-i="${idx}">
               <option value=">=" ${c.op === ">=" ? "selected" : ""}>&gt;=</option>
               <option value="<=" ${c.op === "<=" ? "selected" : ""}>&lt;=</option>
               <option value="between" ${c.op === "between" ? "selected" : ""}>範囲内</option>
               <option value="outside" ${c.op === "outside" ? "selected" : ""}>範囲外</option>
             </select>
-            <input type="number" step="any" value="${c.value}" data-tcond="value" data-i="${idx}" />
-            ${isRange ? `<input type="number" step="any" value="${c.value_max ?? c.value}" data-tcond="value_max" data-i="${idx}" />` : ""}
-            <button class="sm" data-tgrab="${idx}">現在値</button>
-            <button class="sm ghost" data-tdel="${idx}">×</button>
+            <input type="number" step="any" value="${c.value}" data-tc="value" data-i="${idx}" />
+            ${isRange ? `<input type="number" step="any" value="${c.value_max ?? c.value}" data-tc="value_max" data-i="${idx}" />` : ""}
+            <button class="btn-subtle sm" data-tgrab="${idx}">現在値</button>
+            <button class="btn-ghost sm" data-tdel="${idx}">×</button>
           </div>
         `;
       }).join("");
 
-      container.querySelectorAll("[data-tcond]").forEach(el => {
+      container.querySelectorAll("[data-tc]").forEach(el => {
         const ev = el.type === "number" ? "input" : "change";
         el.addEventListener(ev, () => {
           const i = Number(el.dataset.i);
-          const f = el.dataset.tcond;
+          const f = el.dataset.tc;
           const cond = state.toggleConditions[i];
           if (f === "channel") {
             cond.channel = el.value;
             const spec = state.channelMap[el.value];
-            if (spec) {
-              cond.value = spec.default_threshold;
-              cond.hysteresis = spec.default_hysteresis;
-            }
+            if (spec) { cond.value = spec.default_threshold; cond.hysteresis = spec.default_hysteresis; }
             renderToggleConditions();
           } else if (f === "op") {
             cond.op = el.value;
@@ -1898,13 +1897,12 @@
           }
         });
       });
-
       container.querySelectorAll("[data-tgrab]").forEach(btn => {
         btn.addEventListener("click", () => {
           const cond = state.toggleConditions[Number(btn.dataset.tgrab)];
           cond.value = Number((state.liveValues[cond.channel] ?? 0).toFixed(3));
           renderToggleConditions();
-          showToast(`現在値 (${cond.value}) を入れました`);
+          showToast(`現在値 (${cond.value}) を設定しました`);
         });
       });
       container.querySelectorAll("[data-tdel]").forEach(btn => {
@@ -1922,8 +1920,11 @@
       if (!state.simMode) return;
 
       grid.innerHTML = state.channels.map(ch => `
-        <div class="sim-item">
-          <div class="row-between"><span>${escapeAttr(ch.label)}</span><strong class="mono">${(state.liveValues[ch.id] ?? 0).toFixed(ch.step >= 1 ? 0 : 2)}</strong></div>
+        <div class="sim-row">
+          <div class="row-between">
+            <span>${escapeAttr(ch.label)}</span>
+            <span class="mono muted">${(state.liveValues[ch.id] ?? 0).toFixed(ch.step >= 1 ? 0 : 2)}</span>
+          </div>
           <input type="range" data-sim="${ch.id}" min="${ch.min}" max="${ch.max}" step="${ch.step}" value="${state.liveValues[ch.id] ?? 0}" />
         </div>
       `).join("");
@@ -1932,12 +1933,10 @@
         slider.addEventListener("input", async (e) => {
           const id = e.target.dataset.sim;
           const val = parseFloat(e.target.value);
-          e.target.previousElementSibling.querySelector("strong").textContent = val.toFixed(parseFloat(e.target.step) >= 1 ? 0 : 2);
+          e.target.previousElementSibling.lastElementChild.textContent = val.toFixed(parseFloat(e.target.step) >= 1 ? 0 : 2);
           try {
             await api("/api/inject", { method: "POST", body: JSON.stringify({ values: { [id]: val } }) });
-          } catch (err) {
-            showToast(err.message, true);
-          }
+          } catch (err) { showToast(err.message, true); }
         });
       });
     }
@@ -1956,23 +1955,22 @@
         if (res.mode_toggle?.conditions) {
           state.toggleConditions = JSON.parse(JSON.stringify(res.mode_toggle.conditions));
         }
-        if (showSavedToast) showToast("モード切替ジェスチャーを保存しました");
-      } catch (err) {
-        showToast(err.message, true);
-      }
+        if (showSavedToast) showToast("切替ジェスチャーを保存しました");
+      } catch (err) { showToast(err.message, true); }
     }
 
     async function refreshProfileForMode(toastMsg = null) {
       const [profRes, listRes] = await Promise.all([api("/api/profile"), api("/api/profiles")]);
       state.profile = profRes;
       state.profiles = listRes.profiles;
-      state.selectedRuleIdx = 0;
+      state.selectedActionIdx = 0;
+      state.selectedAxisIdx = 0;
       updateAppModeUI(profRes.app_mode || "game");
       document.getElementById("profile-name-input").value = profRes.name || "";
       document.getElementById("sync-status").textContent = "同期済み";
-      renderProfilesGrid();
-      renderActionTiles();
-      renderAxisRules();
+      renderProfilesList();
+      renderActionList();
+      renderAxisList();
       if (toastMsg) showToast(toastMsg);
     }
 
@@ -1981,17 +1979,16 @@
         const res = await api("/api/app-mode", { method: "POST", body: JSON.stringify({ mode }) });
         state.profile = res.profile;
         state.profiles = res.profiles;
-        state.selectedRuleIdx = 0;
+        state.selectedActionIdx = 0;
+        state.selectedAxisIdx = 0;
         updateAppModeUI(res.app_mode);
         document.getElementById("profile-name-input").value = res.profile.name || "";
         document.getElementById("sync-status").textContent = "同期済み";
-        renderProfilesGrid();
-        renderActionTiles();
-        renderAxisRules();
-        showToast(res.app_mode === "desktop" ? "デスクトップモードに切り替えました" : "ゲームモードに切り替えました");
-      } catch (err) {
-        showToast(err.message, true);
-      }
+        renderProfilesList();
+        renderActionList();
+        renderAxisList();
+        showToast(res.app_mode === "desktop" ? "デスクトップモードへ切替" : "ゲームモードへ切替");
+      } catch (err) { showToast(err.message, true); }
     }
 
     // -----------------------------------------------------------------------
@@ -2005,8 +2002,7 @@
         state.outputMode = data.output_mode || "dry-run";
 
         if ((data.app_mode || "game") !== state.appMode) {
-          const lbl = data.app_mode === "desktop" ? "デスクトップモード" : "ゲームモード";
-          await refreshProfileForMode(`ジェスチャーで「${lbl}」に切り替えました`);
+          await refreshProfileForMode(data.app_mode === "desktop" ? "ジェスチャーでデスクトップへ切替" : "ジェスチャーでゲームへ切替");
         }
 
         document.getElementById("dot-face").classList.toggle("on", !!state.liveSources.face_ok);
@@ -2021,32 +2017,24 @@
         const eng = data.engine || {};
         const dockPressed = document.getElementById("dock-pressed-list");
         dockPressed.innerHTML = eng.pressed && eng.pressed.length > 0
-          ? eng.pressed.map(p => `<span class="keycap active">${escapeAttr(outputLabel(p))}</span>`).join("")
-          : `<span class="muted">なし</span>`;
+          ? eng.pressed.map(p => `<span class="kbd is-on">${escapeAttr(outputLabel(p))}</span>`).join("")
+          : `<span>なし</span>`;
 
         document.getElementById("dock-mouse-stats").textContent =
-          `Mouse Δ(${eng.last_mouse_dx ?? 0}, ${eng.last_mouse_dy ?? 0}) | Total (${eng.mouse_dx_total ?? 0}, ${eng.mouse_dy_total ?? 0}) | Wheel ${eng.wheel_total ?? 0}`;
+          `Δ(${eng.last_mouse_dx ?? 0}, ${eng.last_mouse_dy ?? 0}) · Total(${eng.mouse_dx_total ?? 0}, ${eng.mouse_dy_total ?? 0}) · Wheel ${eng.wheel_total ?? 0}`;
 
         const activeRules = new Set(eng.active_rules || []);
-        document.querySelectorAll("[data-action-rule-id]").forEach(tile => {
-          const hit = activeRules.has(tile.dataset.actionRuleId);
-          tile.classList.toggle("hit", hit);
-          const b = tile.querySelector(`[data-act-badge="${CSS.escape(tile.dataset.actionRuleId)}"]`);
-          if (b) b.textContent = hit ? "ACTIVE" : "IDLE";
+        document.querySelectorAll("[data-action-rule-id]").forEach(row => {
+          row.classList.toggle("hit", activeRules.has(row.dataset.actionRuleId));
         });
-
         const activeAxes = new Set(eng.active_axes || []);
-        document.querySelectorAll("[data-axis-rule-id]").forEach(card => {
-          const hit = activeAxes.has(card.dataset.axisRuleId);
-          const b = card.querySelector(`[data-axis-badge="${CSS.escape(card.dataset.axisRuleId)}"]`);
-          if (b) b.textContent = hit ? "MOVING" : "IDLE";
+        document.querySelectorAll("[data-axis-rule-id]").forEach(row => {
+          row.classList.toggle("hit", activeAxes.has(row.dataset.axisRuleId));
         });
 
         if (state.activePage === "live") updateLiveVisuals();
         if (state.activePage === "settings") renderBlePanel(data.ble);
-      } catch (_err) {
-        // Ignore transient poll errors
-      }
+      } catch (_err) {}
     }
 
     // -----------------------------------------------------------------------
@@ -2058,7 +2046,7 @@
       e.stopPropagation();
       if (e.key === "Escape") {
         state.capturingRuleIdx = null;
-        renderActionInspector();
+        renderActionDetail();
         return;
       }
       const map = {
@@ -2069,31 +2057,22 @@
         PageUp: "pageup", PageDown: "pagedown",
       };
       const mapped = map[e.key] || (state.outputs.includes(e.key.toLowerCase()) ? e.key.toLowerCase() : null);
-      if (!mapped) {
-        showToast(`未対応キーです: ${e.key}`, true);
-        return;
-      }
+      if (!mapped) { showToast(`未対応キー: ${e.key}`, true); return; }
       const rule = state.profile.action_rules[state.capturingRuleIdx];
       if (rule && !rule.outputs.includes(mapped)) rule.outputs.push(mapped);
       state.capturingRuleIdx = null;
-      renderActionTiles();
+      renderActionList();
       scheduleApplyProfile();
-      showToast(`"${outputLabel(mapped)}" を登録しました`);
+      showToast(`${outputLabel(mapped)} を登録しました`);
     }, true);
 
     // -----------------------------------------------------------------------
-    // Global Event Wiring & Bootstrap
+    // Wiring & Bootstrap
     // -----------------------------------------------------------------------
-    document.querySelectorAll(".nav-item").forEach(btn => {
-      btn.addEventListener("click", () => setPage(btn.dataset.page));
-    });
+    document.querySelectorAll(".nav-btn").forEach(btn => btn.addEventListener("click", () => setPage(btn.dataset.page)));
     document.getElementById("btn-app-game").addEventListener("click", () => switchAppMode("game"));
     document.getElementById("btn-app-desktop").addEventListener("click", () => switchAppMode("desktop"));
-
-    document.getElementById("profile-name-input").addEventListener("input", (e) => {
-      state.profile.name = e.target.value;
-      scheduleApplyProfile();
-    });
+    document.getElementById("profile-name-input").addEventListener("input", (e) => { state.profile.name = e.target.value; scheduleApplyProfile(); });
 
     document.getElementById("btn-add-action").addEventListener("click", () => {
       state.profile.action_rules.push({
@@ -2107,8 +2086,8 @@
         cooldown_ms: 200,
         suppresses: [],
       });
-      state.selectedRuleIdx = state.profile.action_rules.length - 1;
-      renderActionTiles();
+      state.selectedActionIdx = state.profile.action_rules.length - 1;
+      renderActionList();
       scheduleApplyProfile();
     });
 
@@ -2127,54 +2106,45 @@
         invert: false,
         conditions: [],
       });
-      renderAxisRules();
+      state.selectedAxisIdx = state.profile.axis_rules.length - 1;
+      renderAxisList();
       scheduleApplyProfile();
     });
 
     document.getElementById("btn-save-profile").addEventListener("click", async () => {
       try {
         const id = state.profile.profile_id || state.profile.name || "custom";
-        const res = await api("/api/profiles/save", {
-          method: "POST",
-          body: JSON.stringify({ profile_id: id, profile: state.profile }),
-        });
+        const res = await api("/api/profiles/save", { method: "POST", body: JSON.stringify({ profile_id: id, profile: state.profile }) });
         state.profile = res.saved;
         state.profiles = res.profiles;
-        renderProfilesGrid();
+        renderProfilesList();
         document.getElementById("sync-status").textContent = "保存済み";
         showToast(`保存しました (${state.profile.profile_id}.json)`);
-      } catch (err) {
-        showToast(err.message, true);
-      }
+      } catch (err) { showToast(err.message, true); }
     });
 
     document.getElementById("btn-save-as").addEventListener("click", async () => {
       const slug = prompt("新しいプロファイルIDを入力してください:", state.profile.profile_id || "my_profile");
       if (!slug) return;
       try {
-        const res = await api("/api/profiles/save", {
-          method: "POST",
-          body: JSON.stringify({ profile_id: slug, profile: state.profile }),
-        });
+        const res = await api("/api/profiles/save", { method: "POST", body: JSON.stringify({ profile_id: slug, profile: state.profile }) });
         state.profile = res.saved;
         state.profiles = res.profiles;
-        renderProfilesGrid();
+        renderProfilesList();
         document.getElementById("sync-status").textContent = "保存済み";
-        showToast(`別名保存しました (${state.profile.profile_id}.json)`);
-      } catch (err) {
-        showToast(err.message, true);
-      }
+        showToast(`保存しました (${state.profile.profile_id}.json)`);
+      } catch (err) { showToast(err.message, true); }
     });
 
     document.getElementById("btn-new-profile").addEventListener("click", () => {
       state.profile = { name: "新規プロファイル", profile_id: uid("profile"), action_rules: [], axis_rules: [], app_mode: state.appMode };
-      state.selectedRuleIdx = 0;
+      state.selectedActionIdx = 0;
+      state.selectedAxisIdx = 0;
       document.getElementById("profile-name-input").value = state.profile.name;
-      renderActionTiles();
-      renderAxisRules();
+      renderActionList();
+      renderAxisList();
       scheduleApplyProfile();
       setPage("remap");
-      showToast("空のプロファイルを作成しました");
     });
 
     document.getElementById("btn-mode-dry").addEventListener("click", async () => {
@@ -2182,7 +2152,7 @@
         await api("/api/output-mode", { method: "POST", body: JSON.stringify({ mode: "dry-run" }) });
         state.outputMode = "dry-run";
         updateOutputModeUI();
-        showToast("テストモード (Dry-Run) に切り替えました");
+        showToast("テストモードに切替");
       } catch (err) { showToast(err.message, true); }
     });
 
@@ -2191,7 +2161,7 @@
         await api("/api/output-mode", { method: "POST", body: JSON.stringify({ mode: "uinput" }) });
         state.outputMode = "uinput";
         updateOutputModeUI();
-        showToast("本番モード (uinput) に切り替えました");
+        showToast("本番出力 (uinput) を有効化");
       } catch (err) { showToast(err.message, true); }
     });
 
@@ -2200,15 +2170,15 @@
         await api("/api/emergency-stop", { method: "POST", body: "{}" });
         state.outputMode = "dry-run";
         updateOutputModeUI();
-        showToast("緊急停止：全キー/ボタンを解放しました");
+        showToast("全キー・ボタンを解放しました");
       } catch (err) { showToast(err.message, true); }
     });
 
     document.getElementById("btn-quit").addEventListener("click", async () => {
-      if (!confirm("すべてのキーを解放してアプリを終了しますか？")) return;
+      if (!confirm("すべてのキーを解放して終了しますか？")) return;
       if (state.pollTimer) clearInterval(state.pollTimer);
       try { await api("/api/shutdown", { method: "POST", body: "{}" }); } catch (_e) {}
-      document.body.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:10px;color:#eef1f6;background:#0d0f13;font-family:var(--font);"><h2 style="margin:0;">MocapStreamer Mapper を終了しました</h2><p class="muted" style="margin:0;">このウィンドウを閉じてください。</p></div>`;
+      document.body.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:8px;color:#f4f4f5;background:#09090b;font-family:var(--font);"><div style="font-size:15px;font-weight:600;">終了しました</div><div style="font-size:12.5px;color:#71717a;">このウィンドウを閉じてください。</div></div>`;
       window.close();
     });
 
@@ -2217,7 +2187,7 @@
         const res = await api("/api/ble/rescan", { method: "POST", body: "{}" });
         state.lastBleSig = "";
         renderBlePanel(res.ble);
-        showToast("BLE グローブを再スキャンしています...");
+        showToast("BLEを再スキャン中");
       } catch (err) { showToast(err.message, true); }
     });
 
@@ -2234,11 +2204,8 @@
       state.simMode = e.target.checked;
       try {
         if (!state.simMode) await api("/api/inject", { method: "POST", body: JSON.stringify({ clear: true, values: {} }) });
-      } catch (err) {
-        showToast(err.message, true);
-      } finally {
-        renderSimGrid();
-      }
+      } catch (err) { showToast(err.message, true); }
+      finally { renderSimGrid(); }
     });
     document.getElementById("btn-sim-clear").addEventListener("click", async () => {
       try {
@@ -2273,11 +2240,11 @@
       document.getElementById("profile-name-input").value = profRes.name || "";
       document.getElementById("ip-hint").textContent = chanRes.ip_candidates || "";
 
-      buildFingerBars();
+      buildSensorMeters();
       updateAppModeUI(profRes.app_mode || stateRes.app_mode || "game");
-      renderActionTiles();
-      renderAxisRules();
-      renderProfilesGrid();
+      renderActionList();
+      renderAxisList();
+      renderProfilesList();
       renderToggleConditions();
       renderBlePanel(stateRes.ble);
       await pollState();
