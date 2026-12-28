@@ -501,6 +501,40 @@
     }
     .ble-dev-row.connected { border-color: rgba(34, 197, 94, 0.45); }
     .ble-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+    .mode-switch button.active-game {
+      background: rgba(56, 189, 248, 0.2);
+      color: #bae6fd;
+    }
+    .mode-switch button.active-desktop {
+      background: rgba(167, 139, 250, 0.24);
+      color: #ddd6fe;
+    }
+    .gesture-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .gesture-row input[type="number"] {
+      width: 56px;
+      padding: 3px 5px;
+      font-size: 11px;
+      font-family: var(--mono);
+    }
+    .gesture-bar {
+      height: 5px;
+      background: #0c1320;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .gesture-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8, #a78bfa);
+      transition: width 0.08s linear;
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -517,6 +551,10 @@
     </div>
 
     <div class="controls-bar">
+      <div class="mode-switch" title="操作モード切替（プロファイル完全分離）">
+        <button id="btn-app-game">ゲーム</button>
+        <button id="btn-app-desktop">デスクトップ</button>
+      </div>
       <select id="profile-select" title="プロファイル切替"></select>
       <button class="sm primary" id="btn-save-profile">保存</button>
       <button class="sm" id="btn-save-as">別名保存</button>
@@ -532,7 +570,7 @@
   </header>
 
   <main>
-    <!-- Left column: BLE controls + Live sensors + optional simulator -->
+    <!-- Left column: BLE controls + Gesture mode toggle + Live sensors + optional simulator -->
     <section class="card">
       <div class="ble-panel">
         <div class="ble-head">
@@ -542,6 +580,23 @@
         <div id="ble-devices-list">
           <span class="mini-label">BLE 状態を確認中...</span>
         </div>
+      </div>
+
+      <div class="ble-panel">
+        <div class="ble-head">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="chk-gesture-toggle" checked />
+            両手LED近接長押しで切替
+          </label>
+          <span class="mini-label" id="gesture-mode-label">現在: ゲーム</span>
+        </div>
+        <div class="gesture-row">
+          <span>距離 &lt;=</span>
+          <input type="number" id="inp-toggle-dist" min="0.05" max="1.0" step="0.02" value="0.18" />
+          <span>長押し(秒)</span>
+          <input type="number" id="inp-toggle-hold" min="0.3" max="5.0" step="0.1" value="1.2" />
+        </div>
+        <div class="gesture-bar"><div class="gesture-bar-fill" id="gesture-bar-fill"></div></div>
       </div>
 
       <div class="card-header">
@@ -1398,12 +1453,61 @@
       });
     }
 
+    let lastAppMode = "game";
+    let isSyncingAppMode = false;
+
+    function updateAppModeButtons(mode) {
+      const gameBtn = document.getElementById("btn-app-game");
+      const deskBtn = document.getElementById("btn-app-desktop");
+      const lbl = document.getElementById("gesture-mode-label");
+      gameBtn.className = mode === "game" ? "active-game" : "";
+      deskBtn.className = mode === "desktop" ? "active-desktop" : "";
+      if (lbl) lbl.textContent = mode === "desktop" ? "現在: デスクトップ" : "現在: ゲーム";
+    }
+
+    async function refreshProfileForCurrentMode(toastMsg = null) {
+      if (isSyncingAppMode) return;
+      isSyncingAppMode = true;
+      try {
+        const [profRes, listRes] = await Promise.all([
+          api("/api/profile"),
+          api("/api/profiles"),
+        ]);
+        state.profile = profRes;
+        state.profiles = listRes.profiles;
+        lastAppMode = profRes.app_mode || "game";
+        document.getElementById("profile-name-input").value = state.profile.name || "";
+        document.getElementById("sync-status").textContent = "同期済み";
+        renderProfilesSelect();
+        renderActionRules();
+        renderAxisRules();
+        updateAppModeButtons(lastAppMode);
+        if (toastMsg) showToast(toastMsg);
+      } finally {
+        isSyncingAppMode = false;
+      }
+    }
+
     async function pollState() {
       try {
         const data = await api("/api/state");
         state.liveValues = data.values || {};
         state.liveSources = data.sources || {};
         state.outputMode = data.output_mode || "dry-run";
+
+        const serverAppMode = data.app_mode || "game";
+        if (serverAppMode !== lastAppMode) {
+          const label = serverAppMode === "desktop" ? "デスクトップモード" : "ゲームモード";
+          await refreshProfileForCurrentMode(`ジェスチャーで「${label}」に切り替えました`);
+        } else {
+          updateAppModeButtons(serverAppMode);
+        }
+
+        const mt = data.mode_toggle || {};
+        const barFill = document.getElementById("gesture-bar-fill");
+        if (barFill) {
+          barFill.style.width = `${Math.round((mt.progress || 0) * 100)}%`;
+        }
 
         document.getElementById("pill-face").classList.toggle("on", !!state.liveSources.face_ok);
         document.getElementById("pill-led").classList.toggle("on", !!state.liveSources.led_ok);
@@ -1456,10 +1560,11 @@
     // Bootstrap & top-level controls
     // -----------------------------------------------------------------------
     async function init() {
-      const [chanRes, profRes, listRes] = await Promise.all([
+      const [chanRes, profRes, listRes, stateRes] = await Promise.all([
         api("/api/channels"),
         api("/api/profile"),
         api("/api/profiles"),
+        api("/api/state"),
       ]);
 
       state.channels = chanRes.channels;
@@ -1467,11 +1572,18 @@
       state.outputs = chanRes.outputs;
       state.profile = profRes;
       state.profiles = listRes.profiles;
+      lastAppMode = profRes.app_mode || stateRes.app_mode || "game";
+
+      const mt = stateRes.mode_toggle || {};
+      document.getElementById("chk-gesture-toggle").checked = mt.enabled !== false;
+      if (mt.distance_max != null) document.getElementById("inp-toggle-dist").value = mt.distance_max;
+      if (mt.hold_sec != null) document.getElementById("inp-toggle-hold").value = mt.hold_sec;
 
       document.getElementById("profile-name-input").value = state.profile.name || "";
       document.getElementById("ip-hint").innerHTML =
         `<b>iPhone入力用IP (UDP 9000):</b><br/><pre style="margin:4px 0 0;font-family:var(--mono);font-size:11px;white-space:pre-wrap;">${escapeAttr(chanRes.ip_candidates)}</pre>`;
 
+      updateAppModeButtons(lastAppMode);
       renderProfilesSelect();
       renderSensorList();
       renderActionRules();
@@ -1689,6 +1801,49 @@
       `;
       window.close();
     });
+
+    async function switchAppMode(mode) {
+      try {
+        const res = await api("/api/app-mode", {
+          method: "POST",
+          body: JSON.stringify({ mode }),
+        });
+        state.profile = res.profile;
+        state.profiles = res.profiles;
+        lastAppMode = res.app_mode;
+        document.getElementById("profile-name-input").value = state.profile.name || "";
+        document.getElementById("sync-status").textContent = "同期済み";
+        renderProfilesSelect();
+        renderActionRules();
+        renderAxisRules();
+        updateAppModeButtons(lastAppMode);
+        showToast(lastAppMode === "desktop" ? "デスクトップモードに切り替えました" : "ゲームモードに切り替えました");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    document.getElementById("btn-app-game").addEventListener("click", () => switchAppMode("game"));
+    document.getElementById("btn-app-desktop").addEventListener("click", () => switchAppMode("desktop"));
+
+    async function syncModeToggleConfig() {
+      try {
+        await api("/api/mode-toggle", {
+          method: "POST",
+          body: JSON.stringify({
+            enabled: document.getElementById("chk-gesture-toggle").checked,
+            distance_max: parseFloat(document.getElementById("inp-toggle-dist").value) || 0.18,
+            hold_sec: parseFloat(document.getElementById("inp-toggle-hold").value) || 1.2,
+          }),
+        });
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    document.getElementById("chk-gesture-toggle").addEventListener("change", syncModeToggleConfig);
+    document.getElementById("inp-toggle-dist").addEventListener("change", syncModeToggleConfig);
+    document.getElementById("inp-toggle-hold").addEventListener("change", syncModeToggleConfig);
 
     init().catch(err => showToast(`初期化失敗: ${err.message}`, true));
   </script>

@@ -349,7 +349,7 @@ class TestMapperAppIntegration(unittest.TestCase):
                     body={"profile_id": "my_fps", "profile": custom_profile},
                 )
                 self.assertEqual(saved["saved"]["profile_id"], "my_fps")
-                self.assertTrue((Path(tmp) / "my_fps.json").exists())
+                self.assertTrue((Path(tmp) / "game" / "my_fps.json").exists())
 
                 # 3. Send real UDP packets to both iPhone and Glove ports
                 iphone_pkt = json.dumps(
@@ -439,6 +439,89 @@ class TestMapperAppIntegration(unittest.TestCase):
                 self.assertFalse(t.is_alive())
             finally:
                 server.server_close()
+                runtime.stop()
+
+    def test_app_mode_separation_and_gesture_toggle(self) -> None:
+        desktop_preset = DEFAULT_PROFILES_DIR / "desktop" / "desktop_default.json"
+        self.assertTrue(desktop_preset.exists())
+        desktop_prof = MapperProfile.from_json_file(desktop_preset)
+        self.assertGreaterEqual(len(desktop_prof.action_rules), 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = MapperRuntime(
+                iphone_port=0,
+                glove_port=0,
+                profiles_dir=Path(tmp),
+                output_mode="dry-run",
+                enable_ble=False,
+            )
+            try:
+                # Save distinct profiles in game and desktop modes
+                runtime.save_profile_as(
+                    "fps_only",
+                    {
+                        "name": "Game FPS",
+                        "action_rules": [
+                            {
+                                "id": "game_fire",
+                                "name": "Fire",
+                                "conditions": [{"channel": "glove.right.index", "op": ">=", "value": 0.7}],
+                                "outputs": ["f"],
+                                "mode": "hold",
+                            }
+                        ],
+                        "axis_rules": [],
+                    },
+                    mode="game",
+                )
+                runtime.save_profile_as(
+                    "desk_only",
+                    {
+                        "name": "Desktop Nav",
+                        "action_rules": [],
+                        "axis_rules": [],
+                    },
+                    mode="desktop",
+                )
+
+                self.assertEqual([p["id"] for p in runtime.list_profiles("game")], ["fps_only"])
+                self.assertEqual([p["id"] for p in runtime.list_profiles("desktop")], ["desk_only"])
+
+                # Trigger key 'f' in game mode
+                runtime.set_overrides({"glove.right.index": 0.9})
+                self.assertIn("f", runtime.get_state_dict()["engine"]["pressed"])
+
+                # Hold dual LEDs close for >= hold_sec -> switches to desktop and releases 'f'
+                runtime.configure_mode_toggle(enabled=True, distance_max=0.20, hold_sec=0.5, cooldown_sec=1.0)
+                t0 = time.monotonic()
+                runtime.set_overrides({"led.distance": 0.12})
+                runtime.step_once(now=t0 + 0.05)
+                self.assertEqual(runtime.get_state_dict()["app_mode"], "game")
+                runtime.step_once(now=t0 + 0.30)
+                self.assertGreater(runtime.mode_toggle_dict()["progress"], 0.4)
+                runtime.step_once(now=t0 + 0.65)
+
+                st = runtime.get_state_dict()
+                self.assertEqual(st["app_mode"], "desktop")
+                self.assertEqual(st["active_profile_id"], "desk_only")
+                self.assertEqual(st["engine"]["pressed"], [])
+                self.assertTrue(st["mode_toggle"]["latched"])
+
+                # Still holding close must NOT toggle right back
+                runtime.step_once(now=t0 + 2.0)
+                self.assertEqual(runtime.get_state_dict()["app_mode"], "desktop")
+
+                # Release LEDs -> unlatches, then holding again toggles back to game
+                runtime.set_overrides({"led.distance": 0.60})
+                runtime.step_once(now=t0 + 2.2)
+                self.assertFalse(runtime.mode_toggle_dict()["latched"])
+
+                runtime.set_overrides({"led.distance": 0.10})
+                runtime.step_once(now=t0 + 2.3)
+                runtime.step_once(now=t0 + 3.0)
+                self.assertEqual(runtime.get_state_dict()["app_mode"], "game")
+                self.assertEqual(runtime.get_state_dict()["active_profile_id"], "fps_only")
+            finally:
                 runtime.stop()
 
 

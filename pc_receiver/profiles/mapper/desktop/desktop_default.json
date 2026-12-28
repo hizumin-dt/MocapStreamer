@@ -1,0 +1,162 @@
+{
+  "version": 2,
+  "name": "デスクトップ基本操作 (サンプル)",
+  "action_rules": [
+    {
+      "id": "desktop_left_click",
+      "name": "右手 人差し指 → 左クリック",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.index",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["mouse_left"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 150,
+      "suppresses": []
+    },
+    {
+      "id": "desktop_right_click",
+      "name": "右手 親指 → 右クリック",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.thumb",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["mouse_right"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 200,
+      "suppresses": []
+    },
+    {
+      "id": "desktop_middle_click",
+      "name": "右手 中指 → 中クリック",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.middle",
+          "op": ">=",
+          "value": 0.75,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["mouse_middle"],
+      "mode": "tap",
+      "tap_ms": 80,
+      "cooldown_ms": 300,
+      "suppresses": []
+    },
+    {
+      "id": "desktop_scroll_up",
+      "name": "左手 人差し指 → ホイール上",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.left.index",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["wheel_up"],
+      "mode": "tap",
+      "tap_ms": 60,
+      "cooldown_ms": 180,
+      "suppresses": []
+    },
+    {
+      "id": "desktop_scroll_down",
+      "name": "左手 中指 → ホイール下",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.left.middle",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["wheel_down"],
+      "mode": "tap",
+      "tap_ms": 60,
+      "cooldown_ms": 180,
+      "suppresses": []
+    },
+    {
+      "id": "desktop_alt_tab",
+      "name": "顔 右傾き (Roll) → Alt+Tab (ウィンドウ切替)",
+      "enabled": false,
+      "conditions": [
+        {
+          "channel": "face.roll",
+          "op": ">=",
+          "value": 20.0,
+          "hysteresis": 5.0
+        }
+      ],
+      "outputs": ["alt", "tab"],
+      "mode": "tap",
+      "tap_ms": 80,
+      "cooldown_ms": 600,
+      "suppresses": []
+    },
+    {
+      "id": "desktop_enter",
+      "name": "右手を振る (加速度) → Enter (決定)",
+      "enabled": false,
+      "conditions": [
+        {
+          "channel": "glove.right.accel_mag",
+          "op": ">=",
+          "value": 2.2,
+          "hysteresis": 0.35
+        }
+      ],
+      "outputs": ["enter"],
+      "mode": "tap",
+      "tap_ms": 80,
+      "cooldown_ms": 450,
+      "suppresses": []
+    }
+  ],
+  "axis_rules": [
+    {
+      "id": "desktop_cursor_x",
+      "name": "緑LED 横移動 → カーソル左右",
+      "enabled": true,
+      "channel": "led.x",
+      "target": "mouse_x",
+      "center": 0.5,
+      "deadzone": 0.08,
+      "sensitivity": 1200.0,
+      "curve": 1.35,
+      "max_speed": 900.0,
+      "invert": false,
+      "conditions": []
+    },
+    {
+      "id": "desktop_cursor_y",
+      "name": "緑LED 縦移動 → カーソル上下",
+      "enabled": true,
+      "channel": "led.y",
+      "target": "mouse_y",
+      "center": 0.5,
+      "deadzone": 0.08,
+      "sensitivity": 1000.0,
+      "curve": 1.35,
+      "max_speed": 800.0,
+      "invert": false,
+      "conditions": []
+    }
+  ]
+}

@@ -340,6 +340,7 @@ class MapperRuntime:
         glove_port: int = 9001,
         profiles_dir: Path = DEFAULT_PROFILES_DIR,
         initial_profile: Optional[str] = None,
+        initial_app_mode: str = "game",
         stale_sec: float = 0.5,
         output_mode: str = "dry-run",
         enable_ble: bool = True,
@@ -349,6 +350,8 @@ class MapperRuntime:
         self.glove_port = glove_port
         self.profiles_dir = Path(profiles_dir)
         self.profiles_dir.mkdir(parents=True, exist_ok=True)
+        for m in ("game", "desktop"):
+            (self.profiles_dir / m).mkdir(parents=True, exist_ok=True)
         self.stale_sec = stale_sec
 
         self._lock = threading.RLock()
@@ -359,7 +362,23 @@ class MapperRuntime:
         self._overrides: dict[str, float] = {}
         self._last_snapshot: SensorSnapshot = build_snapshot()
         self._output_mode = "dry-run"
-        self._active_profile_id = DEFAULT_PROFILE_NAME
+        self._app_mode = "desktop" if initial_app_mode == "desktop" else "game"
+        self._active_profile_by_mode: dict[str, str] = {
+            "game": DEFAULT_PROFILE_NAME,
+            "desktop": "desktop_default",
+        }
+        self._active_profile_id = self._active_profile_by_mode[self._app_mode]
+
+        # Dual-LED proximity hold gesture to toggle game <-> desktop mode
+        self._toggle_enabled = True
+        self._toggle_distance_max = 0.18
+        self._toggle_hold_sec = 1.2
+        self._toggle_cooldown_sec = 2.5
+        self._toggle_hold_start: Optional[float] = None
+        self._toggle_latched = False
+        self._toggle_last_fire = -1e9
+        self._toggle_progress = 0.0
+        self._last_mode_switch_event: Optional[dict[str, Any]] = None
 
         profile = self._load_initial_profile(initial_profile)
         backend = DryRunInputBackend()
@@ -382,29 +401,60 @@ class MapperRuntime:
         if output_mode == "uinput":
             self.set_output_mode("uinput")
 
+    def _mode_dir(self, mode: str) -> Path:
+        if mode not in ("game", "desktop"):
+            raise ValueError(f"Unsupported app mode: {mode!r}")
+        d = self.profiles_dir / mode
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _resolve_profile_path(self, mode: str, slug: str) -> Optional[Path]:
+        in_mode = self._mode_dir(mode) / f"{slug}.json"
+        if in_mode.exists():
+            return in_mode
+        if mode == "game":
+            legacy = self.profiles_dir / f"{slug}.json"
+            if legacy.exists():
+                return legacy
+        return None
+
+    def _load_profile_for_mode(self, mode: str, preferred_id: Optional[str] = None) -> tuple[str, MapperProfile]:
+        candidates: list[str] = []
+        if preferred_id:
+            candidates.append(sanitize_profile_slug(preferred_id))
+        remembered = self._active_profile_by_mode.get(mode)
+        if remembered:
+            candidates.append(sanitize_profile_slug(remembered))
+        candidates.append("desktop_default" if mode == "desktop" else DEFAULT_PROFILE_NAME)
+
+        for slug in candidates:
+            path = self._resolve_profile_path(mode, slug)
+            if path is not None:
+                return path.stem, MapperProfile.from_json_file(path)
+
+        existing = sorted(self._mode_dir(mode).glob("*.json"))
+        if not existing and mode == "game":
+            existing = sorted(self.profiles_dir.glob("*.json"))
+        if existing:
+            return existing[0].stem, MapperProfile.from_json_file(existing[0])
+
+        fallback_id = "desktop_default" if mode == "desktop" else "default"
+        fallback_name = "デスクトップ新規" if mode == "desktop" else "ゲーム新規"
+        return fallback_id, MapperProfile(name=fallback_name)
+
     def _load_initial_profile(self, initial_profile: Optional[str]) -> MapperProfile:
         if initial_profile:
             p = Path(initial_profile)
             if p.exists():
                 self._active_profile_id = p.stem
+                self._active_profile_by_mode[self._app_mode] = p.stem
                 return MapperProfile.from_json_file(p)
-            candidate = self.profiles_dir / f"{sanitize_profile_slug(initial_profile)}.json"
-            if candidate.exists():
-                self._active_profile_id = candidate.stem
-                return MapperProfile.from_json_file(candidate)
-
-        default_file = self.profiles_dir / f"{DEFAULT_PROFILE_NAME}.json"
-        if default_file.exists():
-            self._active_profile_id = default_file.stem
-            return MapperProfile.from_json_file(default_file)
-
-        existing = sorted(self.profiles_dir.glob("*.json"))
-        if existing:
-            self._active_profile_id = existing[0].stem
-            return MapperProfile.from_json_file(existing[0])
-
-        self._active_profile_id = "default"
-        return MapperProfile(name="新規プロファイル")
+            slug, prof = self._load_profile_for_mode(self._app_mode, initial_profile)
+        else:
+            slug, prof = self._load_profile_for_mode(self._app_mode)
+        self._active_profile_id = slug
+        self._active_profile_by_mode[self._app_mode] = slug
+        return prof
 
     def start(self) -> None:
         self._stop.clear()
@@ -440,12 +490,60 @@ class MapperRuntime:
             self._wake.clear()
             self.step_once()
 
-    def step_once(self) -> SensorSnapshot:
+    def _update_mode_toggle(self, snapshot: SensorSnapshot, now: float) -> Optional[str]:
+        """Evaluate dual-LED proximity hold gesture to toggle game <-> desktop mode."""
+        switched_to: Optional[str] = None
+        with self._lock:
+            if not self._toggle_enabled:
+                self._toggle_hold_start = None
+                self._toggle_latched = False
+                self._toggle_progress = 0.0
+                return None
+
+            both_ok = snapshot.led_left_ok and snapshot.led_right_ok
+            dist = snapshot.values.get("led.distance", 1.42)
+            close_on = both_ok and dist <= self._toggle_distance_max
+            close_off = (not both_ok) or dist >= (self._toggle_distance_max + 0.05)
+
+            if self._toggle_latched:
+                self._toggle_hold_start = None
+                self._toggle_progress = 0.0
+                if close_off:
+                    self._toggle_latched = False
+                return None
+
+            if not close_on:
+                self._toggle_hold_start = None
+                self._toggle_progress = 0.0
+                return None
+
+            if (now - self._toggle_last_fire) < self._toggle_cooldown_sec:
+                self._toggle_hold_start = None
+                self._toggle_progress = 0.0
+                return None
+
+            if self._toggle_hold_start is None:
+                self._toggle_hold_start = now
+            held = max(0.0, now - self._toggle_hold_start)
+            self._toggle_progress = min(1.0, held / max(0.2, self._toggle_hold_sec))
+
+            if held >= self._toggle_hold_sec:
+                self._toggle_latched = True
+                self._toggle_last_fire = now
+                self._toggle_hold_start = None
+                self._toggle_progress = 0.0
+                switched_to = "desktop" if self._app_mode == "game" else "game"
+
+        if switched_to is not None:
+            self.set_app_mode(switched_to, reason="gesture")
+        return switched_to
+
+    def step_once(self, now: Optional[float] = None) -> SensorSnapshot:
         """Compute one snapshot and advance the engine (also useful for deterministic tests)."""
-        now = time.monotonic()
+        ts = time.monotonic() if now is None else now
         motion_frame = self._iphone_rx.latest(max_age_sec=self.stale_sec)
-        g_right, r_shot = self._glove_rx.latest("right", max_age_sec=self.stale_sec, now=now)
-        g_left, l_shot = self._glove_rx.latest("left", max_age_sec=self.stale_sec, now=now)
+        g_right, r_shot = self._glove_rx.latest("right", max_age_sec=self.stale_sec, now=ts)
+        g_left, l_shot = self._glove_rx.latest("left", max_age_sec=self.stale_sec, now=ts)
 
         with self._lock:
             overrides = dict(self._overrides) if self._overrides else None
@@ -458,10 +556,68 @@ class MapperRuntime:
             left_shot_latched=l_shot,
             overrides=overrides,
         )
-        self.engine.update(snapshot, now=now)
+        self._update_mode_toggle(snapshot, ts)
+        self.engine.update(snapshot, now=ts)
         with self._lock:
             self._last_snapshot = snapshot
         return snapshot
+
+    # --- App Mode (game vs desktop) & Gesture Toggle ---
+
+    def set_app_mode(self, mode: str, reason: str = "manual") -> dict[str, Any]:
+        mode = mode.strip().lower()
+        if mode not in ("game", "desktop"):
+            raise ValueError(f"Unsupported app mode: {mode!r}")
+        with self._lock:
+            self._active_profile_by_mode[self._app_mode] = self._active_profile_id
+            slug, profile = self._load_profile_for_mode(mode)
+            self._app_mode = mode
+            self._active_profile_id = slug
+            self._active_profile_by_mode[mode] = slug
+            self.engine.set_profile(profile)
+            self._last_mode_switch_event = {
+                "mode": mode,
+                "reason": reason,
+                "ts": round(time.time(), 3),
+            }
+        self._wake.set()
+        return {
+            "app_mode": self._app_mode,
+            "profile": self.get_profile_dict(),
+            "profiles": self.list_profiles(mode),
+        }
+
+    def configure_mode_toggle(
+        self,
+        enabled: Optional[bool] = None,
+        distance_max: Optional[float] = None,
+        hold_sec: Optional[float] = None,
+        cooldown_sec: Optional[float] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if enabled is not None:
+                self._toggle_enabled = bool(enabled)
+            if distance_max is not None:
+                self._toggle_distance_max = max(0.05, min(1.0, float(distance_max)))
+            if hold_sec is not None:
+                self._toggle_hold_sec = max(0.3, min(5.0, float(hold_sec)))
+            if cooldown_sec is not None:
+                self._toggle_cooldown_sec = max(0.5, min(10.0, float(cooldown_sec)))
+            self._toggle_hold_start = None
+            self._toggle_progress = 0.0
+            return self.mode_toggle_dict()
+
+    def mode_toggle_dict(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "enabled": self._toggle_enabled,
+                "distance_max": round(self._toggle_distance_max, 3),
+                "hold_sec": round(self._toggle_hold_sec, 2),
+                "cooldown_sec": round(self._toggle_cooldown_sec, 2),
+                "progress": round(self._toggle_progress, 3),
+                "latched": self._toggle_latched,
+                "last_switch": self._last_mode_switch_event,
+            }
 
     # --- BLE Controls ---
 
@@ -508,23 +664,35 @@ class MapperRuntime:
         self.step_once()
         return current
 
-    # --- Profile Management ---
+    # --- Profile Management (strictly scoped by app_mode) ---
 
-    def list_profiles(self) -> list[dict[str, str]]:
-        items: list[dict[str, str]] = []
-        for path in sorted(self.profiles_dir.glob("*.json")):
-            try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                title = str(raw.get("name") or path.stem)
-            except Exception:
-                title = path.stem
-            items.append({"id": path.stem, "name": title})
-        return items
+    def list_profiles(self, mode: Optional[str] = None) -> list[dict[str, str]]:
+        target_mode = self._app_mode if mode is None else mode.strip().lower()
+        if target_mode not in ("game", "desktop"):
+            raise ValueError(f"Unsupported app mode: {target_mode!r}")
+
+        seen: dict[str, dict[str, str]] = {}
+        search_dirs = [self._mode_dir(target_mode)]
+        if target_mode == "game":
+            search_dirs.append(self.profiles_dir)
+
+        for directory in search_dirs:
+            for path in sorted(directory.glob("*.json")):
+                if path.stem in seen:
+                    continue
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                    title = str(raw.get("name") or path.stem)
+                except Exception:
+                    title = path.stem
+                seen[path.stem] = {"id": path.stem, "name": title}
+        return [seen[k] for k in sorted(seen.keys())]
 
     def get_profile_dict(self) -> dict[str, Any]:
         with self._lock:
             data = self.engine.profile.to_dict()
             data["profile_id"] = self._active_profile_id
+            data["app_mode"] = self._app_mode
             return data
 
     def apply_profile_dict(self, data: dict[str, Any], persist: bool = False) -> dict[str, Any]:
@@ -532,39 +700,46 @@ class MapperRuntime:
         with self._lock:
             self.engine.set_profile(profile)
             if persist and self._active_profile_id:
-                target = self.profiles_dir / f"{sanitize_profile_slug(self._active_profile_id)}.json"
+                target = self._mode_dir(self._app_mode) / f"{sanitize_profile_slug(self._active_profile_id)}.json"
                 profile.save_json_file(target)
         self._wake.set()
         return self.get_profile_dict()
 
-    def save_profile_as(self, profile_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    def save_profile_as(self, profile_id: str, data: dict[str, Any], mode: Optional[str] = None) -> dict[str, Any]:
         slug = sanitize_profile_slug(profile_id)
+        target_mode = self._app_mode if mode is None else mode.strip().lower()
         profile = MapperProfile.from_dict(data)
-        target = self.profiles_dir / f"{slug}.json"
+        target = self._mode_dir(target_mode) / f"{slug}.json"
         profile.save_json_file(target)
         with self._lock:
-            self._active_profile_id = slug
-            self.engine.set_profile(profile)
+            if target_mode == self._app_mode:
+                self._active_profile_id = slug
+                self._active_profile_by_mode[target_mode] = slug
+                self.engine.set_profile(profile)
         self._wake.set()
         return self.get_profile_dict()
 
-    def load_profile_by_id(self, profile_id: str) -> dict[str, Any]:
+    def load_profile_by_id(self, profile_id: str, mode: Optional[str] = None) -> dict[str, Any]:
         slug = sanitize_profile_slug(profile_id)
-        target = self.profiles_dir / f"{slug}.json"
-        if not target.exists():
-            raise FileNotFoundError(f"Profile not found: {slug}")
+        target_mode = self._app_mode if mode is None else mode.strip().lower()
+        target = self._resolve_profile_path(target_mode, slug)
+        if target is None:
+            raise FileNotFoundError(f"Profile not found in {target_mode} mode: {slug}")
         profile = MapperProfile.from_json_file(target)
         with self._lock:
+            self._app_mode = target_mode
             self._active_profile_id = slug
+            self._active_profile_by_mode[target_mode] = slug
             self.engine.set_profile(profile)
         self._wake.set()
         return self.get_profile_dict()
 
-    def delete_profile_by_id(self, profile_id: str) -> None:
+    def delete_profile_by_id(self, profile_id: str, mode: Optional[str] = None) -> None:
         slug = sanitize_profile_slug(profile_id)
-        target = self.profiles_dir / f"{slug}.json"
+        target_mode = self._app_mode if mode is None else mode.strip().lower()
+        target = self._mode_dir(target_mode) / f"{slug}.json"
         if not target.exists():
-            raise FileNotFoundError(f"Profile not found: {slug}")
+            raise FileNotFoundError(f"Profile not found in {target_mode} mode: {slug}")
         target.unlink()
 
     # --- Live State Snapshot for Web UI ---
@@ -573,10 +748,13 @@ class MapperRuntime:
         with self._lock:
             snap = self._last_snapshot
             mode = self._output_mode
+            app_mode = self._app_mode
             active_profile_id = self._active_profile_id
             overrides = dict(self._overrides)
         engine_state = self.engine.status_snapshot()
         return {
+            "app_mode": app_mode,
+            "mode_toggle": self.mode_toggle_dict(),
             "output_mode": mode,
             "active_profile_id": active_profile_id,
             "ports": {"iphone_udp": self.iphone_port, "glove_udp": self.glove_port},
@@ -584,6 +762,8 @@ class MapperRuntime:
             "sources": {
                 "face_ok": snap.face_ok,
                 "led_ok": snap.led_ok,
+                "led_left_ok": snap.led_left_ok,
+                "led_right_ok": snap.led_right_ok,
                 "glove_right_ok": snap.glove_right_ok,
                 "glove_left_ok": snap.glove_left_ok,
                 "iphone_fps": round(snap.iphone_fps, 1),
@@ -669,9 +849,11 @@ def make_handler(
                 return
 
             if path == "/api/profiles":
+                prof = runtime.get_profile_dict()
                 self._send_json(
                     {
-                        "active": runtime.get_profile_dict().get("profile_id"),
+                        "app_mode": prof.get("app_mode", "game"),
+                        "active": prof.get("profile_id"),
                         "profiles": runtime.list_profiles(),
                     }
                 )
@@ -715,6 +897,22 @@ def make_handler(
                     profile_id = str(body.get("profile_id") or "")
                     loaded = runtime.load_profile_by_id(profile_id)
                     self._send_json(loaded)
+                    return
+
+                if path == "/api/app-mode":
+                    mode = str(body.get("mode") or "game")
+                    result = runtime.set_app_mode(mode, reason="manual")
+                    self._send_json(result)
+                    return
+
+                if path == "/api/mode-toggle":
+                    cfg = runtime.configure_mode_toggle(
+                        enabled=body.get("enabled"),
+                        distance_max=body.get("distance_max"),
+                        hold_sec=body.get("hold_sec"),
+                        cooldown_sec=body.get("cooldown_sec"),
+                    )
+                    self._send_json({"mode_toggle": cfg})
                     return
 
                 if path == "/api/output-mode":
