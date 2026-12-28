@@ -225,6 +225,38 @@ class TestMapperEngine(unittest.TestCase):
         self.assertGreaterEqual(len(profile.action_rules), 5)
         self.assertGreaterEqual(len(profile.axis_rules), 2)
 
+    def test_face_aim_plus_ads_gyro_profile(self) -> None:
+        sample = DEFAULT_PROFILES_DIR / "game" / "fps_face_ads_gyro.json"
+        self.assertTrue(sample.exists())
+        profile = MapperProfile.from_json_file(sample)
+        backend = DryRunInputBackend()
+        engine = UnifiedMapperEngine(profile, backend)
+
+        # Without ADS (thumb=0.0): face moves mouse_x, right-hand gyro stays gated off
+        snap_hip = build_snapshot(
+            motion_frame=_make_motion_frame(yaw=14.0, pitch=0.0),
+            glove_right=_make_glove(thumb=0.0, gz=-50.0, gy=40.0),
+        )
+        res_hip = engine.update(snap_hip, now=1.0)
+        self.assertIn("aim_face_yaw", res_hip["active_axes"])
+        self.assertNotIn("ads_gyro_x", res_hip["active_axes"])
+        self.assertNotIn("ads_gyro_y", res_hip["active_axes"])
+        self.assertNotIn("mouse_right", res_hip["pressed"])
+        self.assertGreater(res_hip["dx"], 0)
+
+        # With ADS (thumb=0.85): mouse_right held + gyro fine aim activates alongside face aim
+        snap_ads = build_snapshot(
+            motion_frame=_make_motion_frame(yaw=14.0, pitch=0.0),
+            glove_right=_make_glove(thumb=0.85, gz=-50.0, gy=40.0),
+        )
+        res_ads = engine.update(snap_ads, now=1.05)
+        self.assertIn("mouse_right", res_ads["pressed"])
+        self.assertIn("aim_face_yaw", res_ads["active_axes"])
+        self.assertIn("ads_gyro_x", res_ads["active_axes"])
+        self.assertIn("ads_gyro_y", res_ads["active_axes"])
+        self.assertGreater(res_ads["dx"], 0)
+        self.assertGreater(res_ads["dy"], 0)
+
     def test_dual_led_distance_proximity_and_single_hand_safety(self) -> None:
         profile = MapperProfile(
             name="Dual LED Test",

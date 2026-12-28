@@ -1,0 +1,156 @@
+{
+  "version": 2,
+  "name": "FPS 顔エイム＋ADS右手ジャイロ微調整",
+  "action_rules": [
+    {
+      "id": "fire_index",
+      "name": "右手 人差し指 → 左クリック (射撃)",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.index",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["mouse_left"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 150,
+      "suppresses": []
+    },
+    {
+      "id": "ads_thumb",
+      "name": "右手 親指 → 右クリック (構え / ADS)",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.thumb",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ],
+      "outputs": ["mouse_right"],
+      "mode": "hold",
+      "tap_ms": 80,
+      "cooldown_ms": 200,
+      "suppresses": []
+    },
+    {
+      "id": "reload_shake",
+      "name": "右手を振る (加速度) → R (リロード)",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "glove.right.accel_mag",
+          "op": ">=",
+          "value": 2.2,
+          "hysteresis": 0.35
+        }
+      ],
+      "outputs": ["r"],
+      "mode": "tap",
+      "tap_ms": 90,
+      "cooldown_ms": 500,
+      "suppresses": []
+    },
+    {
+      "id": "jump_led_fist",
+      "name": "緑LEDを上 + 右手グー → Space (ジャンプ)",
+      "enabled": true,
+      "conditions": [
+        {
+          "channel": "led.y",
+          "op": "<=",
+          "value": 0.3,
+          "hysteresis": 0.05
+        },
+        {
+          "channel": "glove.right.fist",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.12
+        }
+      ],
+      "outputs": ["space"],
+      "mode": "tap",
+      "tap_ms": 100,
+      "cooldown_ms": 350,
+      "suppresses": []
+    }
+  ],
+  "axis_rules": [
+    {
+      "id": "aim_face_yaw",
+      "name": "顔 左右 (Yaw) → マウスX (大まかな視点移動)",
+      "enabled": true,
+      "channel": "face.yaw",
+      "target": "mouse_x",
+      "center": 0.0,
+      "deadzone": 4.0,
+      "sensitivity": 24.0,
+      "curve": 1.35,
+      "max_speed": 1400.0,
+      "invert": false,
+      "conditions": []
+    },
+    {
+      "id": "aim_face_pitch",
+      "name": "顔 上下 (Pitch) → マウスY (大まかな視点移動)",
+      "enabled": true,
+      "channel": "face.pitch",
+      "target": "mouse_y",
+      "center": 0.0,
+      "deadzone": 3.5,
+      "sensitivity": 20.0,
+      "curve": 1.35,
+      "max_speed": 1100.0,
+      "invert": true,
+      "conditions": []
+    },
+    {
+      "id": "ads_gyro_x",
+      "name": "ADS中 右手ジャイロZ → マウスX (精密補正)",
+      "enabled": true,
+      "channel": "glove.right.gz",
+      "target": "mouse_x",
+      "center": 0.0,
+      "deadzone": 8.0,
+      "sensitivity": 3.2,
+      "curve": 1.15,
+      "max_speed": 700.0,
+      "invert": true,
+      "conditions": [
+        {
+          "channel": "glove.right.thumb",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ]
+    },
+    {
+      "id": "ads_gyro_y",
+      "name": "ADS中 右手ジャイロY → マウスY (精密補正)",
+      "enabled": true,
+      "channel": "glove.right.gy",
+      "target": "mouse_y",
+      "center": 0.0,
+      "deadzone": 8.0,
+      "sensitivity": 2.8,
+      "curve": 1.15,
+      "max_speed": 600.0,
+      "invert": false,
+      "conditions": [
+        {
+          "channel": "glove.right.thumb",
+          "op": ">=",
+          "value": 0.7,
+          "hysteresis": 0.15
+        }
+      ]
+    }
+  ]
+}

@@ -2205,12 +2205,14 @@
 
       list.innerHTML = axes.map((a, idx) => {
         const chName = state.channelMap[a.channel]?.label || a.channel;
+        const conds = a.conditions || [];
+        const condTag = conds.length > 0 ? ` · 条件: ${condSummary(conds)}` : "";
         return `
           <div class="item-row ${shouldStagger ? "animate-in" : ""} ${idx === state.selectedAxisIdx ? "selected" : ""} ${a.enabled ? "" : "disabled"}" style="--stagger:${Math.min(idx, 10)};" data-sel-axis="${idx}" data-axis-rule-id="${escapeAttr(a.id)}">
             <span class="dot-ind"></span>
             <div class="row-main">
               <div class="row-title">${escapeAttr(a.name || a.id)}</div>
-              <div class="row-sub">${escapeAttr(chName)} · 感度 ${a.sensitivity} · DZ ${a.deadzone}</div>
+              <div class="row-sub">${escapeAttr(chName)} · 感度 ${a.sensitivity} · DZ ${a.deadzone}${escapeAttr(condTag)}</div>
             </div>
             <div class="row-keys"><span class="kbd">${targetLabel(a.target)}</span></div>
             <span class="row-mode">${a.invert ? "反転" : "通常"}</span>
@@ -2239,10 +2241,32 @@
         pane.innerHTML = `<div class="empty-state">左のリストから軸ルールを選択してください。</div>`;
         return;
       }
+      if (!Array.isArray(axis.conditions)) axis.conditions = [];
 
       const spec = state.channelMap[axis.channel];
       const span = spec ? Math.max(spec.max - spec.min, 0.01) / 2 : 1;
       const path = buildCurvePath(Math.min(0.8, (axis.deadzone || 0) / span), axis.curve);
+
+      const condsHtml = axis.conditions.map((c, cIdx) => {
+        const isRange = c.op === "between" || c.op === "outside";
+        return `
+          <div class="cond-line">
+            <select data-axc="channel" data-c="${cIdx}">${channelOptionsHtml(c.channel)}</select>
+            <select data-axc="op" data-c="${cIdx}">
+              <option value=">=" ${c.op === ">=" ? "selected" : ""}>&gt;=</option>
+              <option value="<=" ${c.op === "<=" ? "selected" : ""}>&lt;=</option>
+              <option value="between" ${c.op === "between" ? "selected" : ""}>範囲内</option>
+              <option value="outside" ${c.op === "outside" ? "selected" : ""}>範囲外</option>
+            </select>
+            <input type="number" step="any" value="${c.value}" data-axc="value" data-c="${cIdx}" />
+            ${isRange ? `<input type="number" step="any" value="${c.value_max ?? c.value}" data-axc="value_max" data-c="${cIdx}" />` : ""}
+            <span class="muted">余白</span>
+            <input type="number" step="any" min="0" value="${c.hysteresis}" style="width:72px;" data-axc="hysteresis" data-c="${cIdx}" />
+            <button class="btn-subtle sm" data-axgrab="${cIdx}">現在値</button>
+            <button class="btn-ghost sm" data-axdel="${cIdx}" title="削除">×</button>
+          </div>
+        `;
+      }).join("");
 
       pane.innerHTML = `
         <div class="insp-section">
@@ -2293,6 +2317,14 @@
             <div class="field"><label>最大速度</label><input type="number" step="50" min="10" id="ax-max" value="${axis.max_speed}" /></div>
           </div>
         </div>
+
+        <div class="insp-section">
+          <div class="row-between">
+            <span class="insp-label">有効条件（空なら常時有効）</span>
+            <button class="btn-ghost sm" id="ax-add-cond">追加</button>
+          </div>
+          <div>${condsHtml || `<span class="muted">常時有効（例：ADS中だけ有効にしたい場合は条件を追加）</span>`}</div>
+        </div>
       `;
 
       const redrawCurve = () => {
@@ -2300,6 +2332,14 @@
         const sp = state.channelMap[axis.channel];
         const s = sp ? Math.max(sp.max - sp.min, 0.01) / 2 : 1;
         if (p) p.setAttribute("d", buildCurvePath(Math.min(0.8, (axis.deadzone || 0) / s), axis.curve));
+      };
+
+      const updateAxisSub = () => {
+        const sub = document.querySelector(`.item-row[data-sel-axis="${aIdx}"] .row-sub`);
+        if (!sub) return;
+        const chName = state.channelMap[axis.channel]?.label || axis.channel;
+        const condTag = axis.conditions.length > 0 ? ` · 条件: ${condSummary(axis.conditions)}` : "";
+        sub.textContent = `${chName} · 感度 ${axis.sensitivity} · DZ ${axis.deadzone}${condTag}`;
       };
 
       pane.querySelector("#ax-enabled").addEventListener("change", (e) => { axis.enabled = e.target.checked; renderAxisList(false); scheduleApplyProfile(); });
@@ -2320,8 +2360,8 @@
       pane.querySelector("#ax-target").addEventListener("change", (e) => { axis.target = e.target.value; renderAxisList(false); scheduleApplyProfile(); });
       pane.querySelector("#ax-invert").addEventListener("change", (e) => { axis.invert = e.target.checked; renderAxisList(false); scheduleApplyProfile(); });
       pane.querySelector("#ax-center").addEventListener("input", (e) => { axis.center = parseFloat(e.target.value) || 0; scheduleApplyProfile(); });
-      pane.querySelector("#ax-dz").addEventListener("input", (e) => { axis.deadzone = parseFloat(e.target.value) || 0; redrawCurve(); scheduleApplyProfile(); });
-      pane.querySelector("#ax-sens").addEventListener("input", (e) => { axis.sensitivity = parseFloat(e.target.value) || 0; scheduleApplyProfile(); });
+      pane.querySelector("#ax-dz").addEventListener("input", (e) => { axis.deadzone = parseFloat(e.target.value) || 0; redrawCurve(); updateAxisSub(); scheduleApplyProfile(); });
+      pane.querySelector("#ax-sens").addEventListener("input", (e) => { axis.sensitivity = parseFloat(e.target.value) || 0; updateAxisSub(); scheduleApplyProfile(); });
       pane.querySelector("#ax-curve").addEventListener("input", (e) => { axis.curve = parseFloat(e.target.value) || 1; redrawCurve(); scheduleApplyProfile(); });
       pane.querySelector("#ax-max").addEventListener("input", (e) => { axis.max_speed = parseFloat(e.target.value) || 100; scheduleApplyProfile(); });
       pane.querySelector("#ax-center-now").addEventListener("click", () => {
@@ -2329,6 +2369,51 @@
         pane.querySelector("#ax-center").value = axis.center;
         scheduleApplyProfile();
         showToast(`中心値を ${axis.center} に設定`);
+      });
+      pane.querySelector("#ax-add-cond").addEventListener("click", () => {
+        axis.conditions.push({ channel: "glove.right.thumb", op: ">=", value: 0.7, hysteresis: 0.15 });
+        renderAxisList(false);
+        scheduleApplyProfile();
+      });
+      pane.querySelectorAll("[data-axc]").forEach(el => {
+        const ev = el.type === "number" ? "input" : "change";
+        el.addEventListener(ev, () => {
+          const c = Number(el.dataset.c);
+          const f = el.dataset.axc;
+          const cond = axis.conditions[c];
+          if (f === "channel") {
+            cond.channel = el.value;
+            const spec = state.channelMap[el.value];
+            if (spec) { cond.value = spec.default_threshold; cond.hysteresis = spec.default_hysteresis; }
+            renderAxisList(false);
+          } else if (f === "op") {
+            cond.op = el.value;
+            if ((el.value === "between" || el.value === "outside") && cond.value_max == null) {
+              cond.value_max = Number((cond.value + 0.2).toFixed(2));
+            }
+            renderAxisList(false);
+          } else {
+            cond[f] = parseFloat(el.value) || 0;
+            updateAxisSub();
+          }
+          scheduleApplyProfile();
+        });
+      });
+      pane.querySelectorAll("[data-axgrab]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const cond = axis.conditions[Number(btn.dataset.axgrab)];
+          cond.value = Number((state.liveValues[cond.channel] ?? 0).toFixed(3));
+          renderAxisList(false);
+          scheduleApplyProfile();
+          showToast(`現在値 (${cond.value}) を設定`);
+        });
+      });
+      pane.querySelectorAll("[data-axdel]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          axis.conditions.splice(Number(btn.dataset.axdel), 1);
+          renderAxisList(false);
+          scheduleApplyProfile();
+        });
       });
     }
 
