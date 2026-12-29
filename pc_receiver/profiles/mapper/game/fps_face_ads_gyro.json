@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "name": "FPS 顔エイム＋ADS右手ジャイロ微調整",
+  "name": "FPS",
   "action_rules": [
     {
       "id": "fire_index",
@@ -14,7 +14,9 @@
           "hysteresis": 0.15
         }
       ],
-      "outputs": ["mouse_left"],
+      "outputs": [
+        "mouse_left"
+      ],
       "mode": "hold",
       "tap_ms": 80,
       "cooldown_ms": 150,
@@ -32,7 +34,9 @@
           "hysteresis": 0.15
         }
       ],
-      "outputs": ["mouse_right"],
+      "outputs": [
+        "mouse_right"
+      ],
       "mode": "hold",
       "tap_ms": 80,
       "cooldown_ms": 200,
@@ -50,7 +54,9 @@
           "hysteresis": 0.35
         }
       ],
-      "outputs": ["r"],
+      "outputs": [
+        "r"
+      ],
       "mode": "tap",
       "tap_ms": 90,
       "cooldown_ms": 500,
@@ -74,7 +80,9 @@
           "hysteresis": 0.12
         }
       ],
-      "outputs": ["space"],
+      "outputs": [
+        "space"
+      ],
       "mode": "tap",
       "tap_ms": 100,
       "cooldown_ms": 350,

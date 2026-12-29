@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import math
 import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -918,6 +919,279 @@ class UInputMouseKeyboardBackend:
         self.release_all()
         self._kbd_ui.close()
         self._mouse_ui.close()
+
+
+class WindowsSendInputBackend:
+    """
+    Windows native keyboard/mouse/wheel backend using Win32 SendInput via stdlib ctypes.
+    Requires zero external packages on Windows 10/11.
+    """
+
+    INPUT_MOUSE = 0
+    INPUT_KEYBOARD = 1
+
+    KEYEVENTF_EXTENDEDKEY = 0x0001
+    KEYEVENTF_KEYUP = 0x0002
+
+    MOUSEEVENTF_MOVE = 0x0001
+    MOUSEEVENTF_LEFTDOWN = 0x0002
+    MOUSEEVENTF_LEFTUP = 0x0004
+    MOUSEEVENTF_RIGHTDOWN = 0x0008
+    MOUSEEVENTF_RIGHTUP = 0x0010
+    MOUSEEVENTF_MIDDLEDOWN = 0x0020
+    MOUSEEVENTF_MIDDLEUP = 0x0040
+    MOUSEEVENTF_XDOWN = 0x0080
+    MOUSEEVENTF_XUP = 0x0100
+    MOUSEEVENTF_WHEEL = 0x0800
+
+    XBUTTON1 = 0x0001
+    XBUTTON2 = 0x0002
+    WHEEL_DELTA = 120
+
+    _EXTENDED_KEYS: frozenset[str] = frozenset({
+        "up", "down", "left", "right", "delete", "home", "end",
+        "pageup", "pagedown", "rctrl", "ralt",
+    })
+
+    _VK_MAP: dict[str, int] = {
+        "space": 0x20,
+        "enter": 0x0D,
+        "return": 0x0D,
+        "esc": 0x1B,
+        "escape": 0x1B,
+        "tab": 0x09,
+        "shift": 0xA0,
+        "lshift": 0xA0,
+        "rshift": 0xA1,
+        "ctrl": 0xA2,
+        "lctrl": 0xA2,
+        "rctrl": 0xA3,
+        "alt": 0xA4,
+        "lalt": 0xA4,
+        "ralt": 0xA5,
+        "up": 0x26,
+        "down": 0x28,
+        "left": 0x25,
+        "right": 0x27,
+        "backspace": 0x08,
+        "delete": 0x2E,
+        "home": 0x24,
+        "end": 0x23,
+        "pageup": 0x21,
+        "pagedown": 0x22,
+        **{ch: ord(ch.upper()) for ch in "abcdefghijklmnopqrstuvwxyz"},
+        **{d: ord(d) for d in "0123456789"},
+        **{f"f{n}": 0x6F + n for n in range(1, 13)},
+    }
+
+    _MOUSE_BTN_EVENTS: dict[str, tuple[int, int, int]] = {
+        "mouse_left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+        "mouse_right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+        "mouse_middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+        "mouse_side": (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON1),
+        "mouse_extra": (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON2),
+    }
+
+    def __init__(self, send_input_fn: Optional[Callable[[list[dict[str, Any]]], None]] = None) -> None:
+        self._custom_send_fn = send_input_fn
+        self._user32: Any = None
+        self._input_struct: Any = None
+        self._mouse_struct: Any = None
+        self._kbd_struct: Any = None
+        self._union_struct: Any = None
+
+        if send_input_fn is None:
+            if sys.platform != "win32":
+                raise RuntimeError("WindowsSendInputBackend は Windows 環境でのみ利用できます。")
+            self._init_ctypes()
+
+        self.pressed: set[str] = set()
+        self.events: deque[dict[str, Any]] = deque(maxlen=80)
+        self.last_mouse_dx: int = 0
+        self.last_mouse_dy: int = 0
+        self.mouse_dx_total: int = 0
+        self.mouse_dy_total: int = 0
+        self.wheel_total: int = 0
+        self._batching: bool = False
+        self._queue: list[dict[str, Any]] = []
+
+    def _init_ctypes(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        ulong_ptr = wintypes.WPARAM
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [
+                ("dx", wintypes.LONG),
+                ("dy", wintypes.LONG),
+                ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ulong_ptr),
+            ]
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [
+                ("wVk", wintypes.WORD),
+                ("wScan", wintypes.WORD),
+                ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ulong_ptr),
+            ]
+
+        class HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [
+                ("uMsg", wintypes.DWORD),
+                ("wParamL", wintypes.WORD),
+                ("wParamH", wintypes.WORD),
+            ]
+
+        class _INPUTUNION(ctypes.Union):
+            _fields_ = [
+                ("mi", MOUSEINPUT),
+                ("ki", KEYBDINPUT),
+                ("hi", HARDWAREINPUT),
+            ]
+
+        class INPUT(ctypes.Structure):
+            _anonymous_ = ("u",)
+            _fields_ = [
+                ("type", wintypes.DWORD),
+                ("u", _INPUTUNION),
+            ]
+
+        self._ctypes = ctypes
+        self._mouse_struct = MOUSEINPUT
+        self._kbd_struct = KEYBDINPUT
+        self._union_struct = _INPUTUNION
+        self._input_struct = INPUT
+        self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+    def _record(self, kind: str, detail: str) -> None:
+        self.events.append({"ts": round(time.time(), 3), "kind": kind, "detail": detail})
+
+    def _emit(self, item: dict[str, Any]) -> None:
+        self._queue.append(item)
+        if not self._batching:
+            self._dispatch()
+
+    def _dispatch(self) -> None:
+        if not self._queue:
+            return
+        batch = self._queue
+        self._queue = []
+        if self._custom_send_fn is not None:
+            self._custom_send_fn(batch)
+            return
+
+        ctypes = self._ctypes
+        arr = (self._input_struct * len(batch))()
+        for idx, item in enumerate(batch):
+            if item["kind"] == "mouse":
+                arr[idx].type = self.INPUT_MOUSE
+                arr[idx].mi = self._mouse_struct(
+                    dx=int(item.get("dx", 0)),
+                    dy=int(item.get("dy", 0)),
+                    mouseData=int(item.get("data", 0)) & 0xFFFFFFFF,
+                    dwFlags=int(item.get("flags", 0)),
+                    time=0,
+                    dwExtraInfo=0,
+                )
+            else:
+                arr[idx].type = self.INPUT_KEYBOARD
+                arr[idx].ki = self._kbd_struct(
+                    wVk=int(item.get("vk", 0)),
+                    wScan=0,
+                    dwFlags=int(item.get("flags", 0)),
+                    time=0,
+                    dwExtraInfo=0,
+                )
+        self._user32.SendInput(len(batch), ctypes.byref(arr), ctypes.sizeof(self._input_struct))
+
+    def begin_batch(self) -> None:
+        self._batching = True
+
+    def flush(self) -> None:
+        self._batching = False
+        self._dispatch()
+
+    def press(self, code: str) -> None:
+        lower = code.lower()
+        if lower == "wheel_up":
+            self.scroll_wheel(1)
+            return
+        if lower == "wheel_down":
+            self.scroll_wheel(-1)
+            return
+        if lower in self.pressed:
+            return
+        if lower in self._MOUSE_BTN_EVENTS:
+            down_flag, _up_flag, data = self._MOUSE_BTN_EVENTS[lower]
+            self.pressed.add(lower)
+            self._emit({"kind": "mouse", "flags": down_flag, "data": data})
+            self._record("down", lower)
+            return
+        if lower in self._VK_MAP:
+            flags = self.KEYEVENTF_EXTENDEDKEY if lower in self._EXTENDED_KEYS else 0
+            self.pressed.add(lower)
+            self._emit({"kind": "kbd", "vk": self._VK_MAP[lower], "flags": flags})
+            self._record("down", lower)
+            return
+        raise ValueError(f"Unsupported output key/button: {code!r}")
+
+    def release(self, code: str) -> None:
+        lower = code.lower()
+        if lower in WHEEL_OUTPUTS or lower not in self.pressed:
+            return
+        self.pressed.discard(lower)
+        if lower in self._MOUSE_BTN_EVENTS:
+            _down_flag, up_flag, data = self._MOUSE_BTN_EVENTS[lower]
+            self._emit({"kind": "mouse", "flags": up_flag, "data": data})
+            self._record("up", lower)
+        elif lower in self._VK_MAP:
+            flags = self.KEYEVENTF_KEYUP | (self.KEYEVENTF_EXTENDEDKEY if lower in self._EXTENDED_KEYS else 0)
+            self._emit({"kind": "kbd", "vk": self._VK_MAP[lower], "flags": flags})
+            self._record("up", lower)
+
+    def move_mouse(self, dx: int, dy: int) -> None:
+        self.last_mouse_dx = dx
+        self.last_mouse_dy = dy
+        if dx == 0 and dy == 0:
+            return
+        self.mouse_dx_total += dx
+        self.mouse_dy_total += dy
+        self._emit({"kind": "mouse", "flags": self.MOUSEEVENTF_MOVE, "dx": dx, "dy": dy})
+
+    def scroll_wheel(self, delta: int) -> None:
+        if delta == 0:
+            return
+        self.wheel_total += delta
+        self._emit({"kind": "mouse", "flags": self.MOUSEEVENTF_WHEEL, "data": delta * self.WHEEL_DELTA})
+        self._record("wheel", f"{delta:+d}")
+
+    def release_all(self) -> None:
+        was_batching = self._batching
+        self.begin_batch()
+        try:
+            for code in sorted(self.pressed):
+                self.release(code)
+        finally:
+            if not was_batching:
+                self.flush()
+        self.last_mouse_dx = 0
+        self.last_mouse_dy = 0
+
+    def close(self) -> None:
+        self.release_all()
+
+
+def create_native_input_backend(platform: Optional[str] = None) -> InputBackend:
+    """Select the appropriate OS-native input backend (Windows SendInput or Linux uinput)."""
+    target = sys.platform if platform is None else platform
+    if target == "win32":
+        return WindowsSendInputBackend()
+    return UInputMouseKeyboardBackend()
 
 
 # ---------------------------------------------------------------------------

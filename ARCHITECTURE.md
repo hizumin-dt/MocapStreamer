@@ -143,6 +143,14 @@
 
 ## 6. 変更履歴（Changelog）
 
+- **2026-12-30**:
+  - Web UI (`pc_receiver/web_ui/index.html`) で正規化チャンネル（指・LED座標・距離・`led.dx`/`led.dy` など）の条件値・デッドゾーン・軸の中心値/DZ・センサー表示・仮想テストを **`0〜100%` 表示／入力（上限100%クランプ付き）** に統一（内部JSONは従来どおり `0.0〜1.0` で後方互換を維持）。
+  - Web UI の条件エディタ（キー割当・マウス軸条件・モード切替ジェスチャー）およびマウス軸（中心値・デッドゾーン）に **双方向スライダー・基準ガイド・全センサー系統対応SVGアニメーションプレビュー（接続中は実測ライブ値を薄いゴーストで重畳表示）** を追加。
+  - SVG アニメーションを調整：顔の向き（Yaw/Pitch/Roll）の鼻表現修正、`face.size` を顔アイコン拡縮へ変更、指の曲げ伸ばし `0%` を床と平行に修正し、指1本のガイド文字を削除。条件の `余白` 表記をすべて `デッドゾーン` へ統一し、右上の `全解放` を赤背景白文字の `緊急停止` ボタンへ変更。
+  - Web UI の `一覧` タブを強化し、各プリセットに **複製・削除ボタン** を追加（`DELETE /api/profiles/{id}` 連携、ヘッダーはシンプル構成を維持）。
+  - `キー` 画面に現在の **プロファイル表示バー**（モードタグ＋`19px`太字の表示名・ファイル名非表示・別名保存・一覧切替）を追加し、削除・別名保存・複製を **カスタム Liquid Glass モーダルポップアップ** に統一。
+  - `mapper_app.py` の `delete_profile_by_id()` が旧配置（`profiles/mapper/<id>.json`、例: `fps_glove_led.json`）を削除できなかった不具合を `_resolve_profile_path()` 利用へ修正し、`mode_toggle.json` をプロファイル一覧・削除対象から除外。
+  - **Windows 対応**: `mapper_engine.py` に標準 `ctypes` のみで動作する `WindowsSendInputBackend` と `create_native_input_backend()`（Linux: `/dev/uinput`、Windows: `SendInput` 自動切替）を追加し、ダブルクリック起動用の `pc_receiver/start_windows.bat` を同梱。
 - **2026-12-29**:
   - 緑LEDの上下並び検知用チャンネル `led.dx` / `led.dy` を追加（`mapper_engine.py`・Web UI・テスト）。
   - iOS側で2点LED上下並び時の左右ラベル反転によるフィルタ飛びを防止（`MotionTracker.swift`）。

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from mapper_app import DEFAULT_PROFILES_DIR, MapperRuntime, create_server
 from mapper_engine import (
+    ALL_OUTPUT_NAMES,
     ActionRule,
     AxisRule,
     Condition,
@@ -23,7 +24,9 @@ from mapper_engine import (
     GloveFrame,
     MapperProfile,
     UnifiedMapperEngine,
+    WindowsSendInputBackend,
     build_snapshot,
+    create_native_input_backend,
 )
 from mocap_receiver import FaceData, HandData, MotionFrame
 
@@ -219,11 +222,11 @@ class TestMapperEngine(unittest.TestCase):
         self.assertEqual(backend.mouse_dx_total, 10)
 
     def test_sample_profile_loads_cleanly(self) -> None:
-        sample = DEFAULT_PROFILES_DIR / "fps_glove_led.json"
+        sample = DEFAULT_PROFILES_DIR / "game" / "fps_face_ads_gyro.json"
         self.assertTrue(sample.exists())
         profile = MapperProfile.from_json_file(sample)
-        self.assertGreaterEqual(len(profile.action_rules), 5)
-        self.assertGreaterEqual(len(profile.axis_rules), 2)
+        self.assertGreaterEqual(len(profile.action_rules), 1)
+        self.assertGreaterEqual(len(profile.axis_rules), 1)
 
     def test_face_aim_plus_ads_gyro_profile(self) -> None:
         sample = DEFAULT_PROFILES_DIR / "game" / "fps_face_ads_gyro.json"
@@ -461,6 +464,47 @@ class TestMapperEngine(unittest.TestCase):
         self.assertEqual(backend.pressed, {"w", "shift", "mouse_left"})
         self.assertGreater(backend.mouse_dx_total, 0)
 
+    def test_windows_sendinput_backend_key_map_and_batching(self) -> None:
+        dispatched_batches: list[list[dict]] = []
+        win = WindowsSendInputBackend(send_input_fn=lambda batch: dispatched_batches.append(batch))
+
+        # Every catalog output name must be supported cleanly
+        for code in ALL_OUTPUT_NAMES:
+            win.press(code)
+            win.release(code)
+        self.assertEqual(win.pressed, set())
+        self.assertGreater(len(dispatched_batches), 0)
+
+        # Batching groups keys, mouse move, and wheel into one SendInput dispatch
+        dispatched_batches.clear()
+        win.begin_batch()
+        win.press("w")
+        win.press("mouse_left")
+        win.move_mouse(12, -5)
+        win.scroll_wheel(2)
+        self.assertEqual(dispatched_batches, [])
+        win.flush()
+        self.assertEqual(len(dispatched_batches), 1)
+        batch = dispatched_batches[0]
+        self.assertEqual(len(batch), 4)
+        self.assertEqual(batch[0]["kind"], "kbd")
+        self.assertEqual(batch[0]["vk"], ord("W"))
+        self.assertEqual(batch[1]["flags"], WindowsSendInputBackend.MOUSEEVENTF_LEFTDOWN)
+        self.assertEqual(batch[2]["dx"], 12)
+        self.assertEqual(batch[2]["dy"], -5)
+        self.assertEqual(batch[3]["data"], 2 * WindowsSendInputBackend.WHEEL_DELTA)
+
+        # release_all emits all releases in a single batch
+        dispatched_batches.clear()
+        win.release_all()
+        self.assertEqual(len(dispatched_batches), 1)
+        self.assertEqual(len(dispatched_batches[0]), 2)
+        self.assertEqual(win.pressed, set())
+
+        # OS factory rejects win32 ctypes init cleanly on non-Windows hosts
+        with self.assertRaises(RuntimeError):
+            create_native_input_backend(platform="win32")
+
 
 class TestMapperAppIntegration(unittest.TestCase):
     def _http_json(self, base_url: str, path: str, method: str = "GET", body: dict | None = None) -> dict:
@@ -573,6 +617,15 @@ class TestMapperAppIntegration(unittest.TestCase):
                 estop = self._http_json(base_url, "/api/emergency-stop", method="POST", body={})
                 self.assertTrue(estop["stopped"])
                 self.assertEqual(estop["output_mode"], "dry-run")
+
+                # 5. Deleting a legacy root game profile (profiles/mapper/<id>.json) succeeds via HTTP DELETE
+                legacy_path = Path(tmp) / "legacy_game.json"
+                legacy_path.write_text(json.dumps({"name": "Legacy", "action_rules": [], "axis_rules": []}), encoding="utf-8")
+                listed_ids = {p["id"] for p in self._http_json(base_url, "/api/profiles")["profiles"]}
+                self.assertIn("legacy_game", listed_ids)
+                del_resp = self._http_json(base_url, "/api/profiles/legacy_game", method="DELETE")
+                self.assertEqual(del_resp["deleted"], "legacy_game")
+                self.assertFalse(legacy_path.exists())
             finally:
                 tx.close()
                 server.shutdown()

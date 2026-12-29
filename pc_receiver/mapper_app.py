@@ -42,9 +42,9 @@ from mapper_engine import (
     GloveUdpReceiver,
     MapperProfile,
     SensorSnapshot,
-    UInputMouseKeyboardBackend,
     UnifiedMapperEngine,
     build_snapshot,
+    create_native_input_backend,
     evaluate_condition,
 )
 from mocap_receiver import MocapReceiver, format_ip_candidates
@@ -702,17 +702,18 @@ class MapperRuntime:
 
     def set_output_mode(self, mode: str) -> str:
         mode = mode.strip().lower()
-        if mode not in ("dry-run", "uinput"):
+        if mode not in ("dry-run", "uinput", "live"):
             raise ValueError(f"Unsupported output mode: {mode!r}")
+        normalized = "uinput" if mode in ("uinput", "live") else "dry-run"
         with self._lock:
-            if mode == self._output_mode:
+            if normalized == self._output_mode:
                 return self._output_mode
-            if mode == "uinput":
-                new_backend = UInputMouseKeyboardBackend()
+            if normalized == "uinput":
+                new_backend = create_native_input_backend()
             else:
                 new_backend = DryRunInputBackend()
             self.engine.set_backend(new_backend)
-            self._output_mode = mode
+            self._output_mode = normalized
             return self._output_mode
 
     def emergency_stop(self) -> None:
@@ -748,7 +749,7 @@ class MapperRuntime:
 
         for directory in search_dirs:
             for path in sorted(directory.glob("*.json")):
-                if path.stem in seen:
+                if path.stem == "mode_toggle" or path.stem in seen:
                     continue
                 try:
                     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -806,9 +807,11 @@ class MapperRuntime:
 
     def delete_profile_by_id(self, profile_id: str, mode: Optional[str] = None) -> None:
         slug = sanitize_profile_slug(profile_id)
+        if slug == "mode_toggle":
+            raise ValueError("mode_toggle.json は削除できません。")
         target_mode = self._app_mode if mode is None else mode.strip().lower()
-        target = self._mode_dir(target_mode) / f"{slug}.json"
-        if not target.exists():
+        target = self._resolve_profile_path(target_mode, slug)
+        if target is None or not target.exists():
             raise FileNotFoundError(f"Profile not found in {target_mode} mode: {slug}")
         target.unlink()
 
