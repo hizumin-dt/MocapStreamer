@@ -39,7 +39,9 @@
 // ============================================================================
 //   false -> Right hand ("right" / BLE name: "MocapGlove-R")
 //   true  -> Left hand  ("left"  / BLE name: "MocapGlove-L")
+#ifndef HAND_IS_LEFT
 #define HAND_IS_LEFT false
+#endif
 
 #if HAND_IS_LEFT
   static const char*   HAND_SIDE       = "left";
