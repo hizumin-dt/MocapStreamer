@@ -151,6 +151,7 @@
   - `キー` 画面に現在の **プロファイル表示バー**（モードタグ＋`19px`太字の表示名・ファイル名非表示・別名保存・一覧切替）を追加し、削除・別名保存・複製を **カスタム Liquid Glass モーダルポップアップ** に統一。
   - `mapper_app.py` の `delete_profile_by_id()` が旧配置（`profiles/mapper/<id>.json`、例: `fps_glove_led.json`）を削除できなかった不具合を `_resolve_profile_path()` 利用へ修正し、`mode_toggle.json` をプロファイル一覧・削除対象から除外。
   - **Windows 対応**: `mapper_engine.py` に標準 `ctypes` のみで動作する `WindowsSendInputBackend` と `create_native_input_backend()`（Linux: `/dev/uinput`、Windows: `SendInput` 自動切替）を追加し、ダブルクリック起動用の `pc_receiver/start_windows.bat` を同梱。
+  - `終了` 確認も含め、Web UI からブラウザ標準の `confirm()` / `prompt()` / `alert()` をすべて廃止し、カスタム Liquid Glass モーダルへ統一。
 - **2026-12-29**:
   - 緑LEDの上下並び検知用チャンネル `led.dx` / `led.dy` を追加（`mapper_engine.py`・Web UI・テスト）。
   - iOS側で2点LED上下並び時の左右ラベル反転によるフィルタ飛びを防止（`MotionTracker.swift`）。

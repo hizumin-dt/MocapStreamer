@@ -4118,7 +4118,12 @@
     });
 
     document.getElementById("btn-quit").addEventListener("click", async () => {
-      if (!confirm("すべてのキーを解放して終了しますか？")) return;
+      const ok = await openConfirmModal({
+        title: "MocapStreamer を終了",
+        desc: "すべてのキー・マウスボタンを解放してアプリを終了しますか？",
+        confirmLabel: "終了する",
+      });
+      if (!ok) return;
       if (state.pollTimer) clearInterval(state.pollTimer);
       try { await api("/api/shutdown", { method: "POST", body: "{}" }); } catch (_e) {}
       document.body.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:8px;color:#111114;background:#f5f6f8;font-family:var(--font);"><div style="font-size:15px;font-weight:600;">終了しました</div><div style="font-size:12.5px;color:#7e7e88;">このウィンドウを閉じてください。</div></div>`;
