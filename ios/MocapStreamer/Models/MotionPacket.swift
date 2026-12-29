@@ -125,7 +125,7 @@ enum HandTrackingMode: String, CaseIterable, Identifiable, Codable {
 
 /// Configuration shared between UI and the 60Hz capture pipeline.
 struct TrackerConfig: Sendable, Equatable, Codable {
-    var preset: PerformancePreset = .balanced
+    var preset: PerformancePreset = .full60Hz
     var handMode: HandTrackingMode = .greenLED
     var maxHands: Int = 2
     var useFrontCamera: Bool = true

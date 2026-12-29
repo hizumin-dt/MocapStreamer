@@ -54,6 +54,8 @@ CHANNEL_SPECS: tuple[dict[str, Any], ...] = (
     {"id": "led.size", "label": "緑LED 大きさ(距離Z)", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.01, "default_threshold": 0.12, "default_hysteresis": 0.02},
     {"id": "led.both_present", "label": "両手LED 同時検出", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
     {"id": "led.distance", "label": "両手LEDの距離 (近いほど小)", "category": "led", "unit": "", "min": 0.0, "max": 1.42, "step": 0.02, "default_threshold": 0.18, "default_hysteresis": 0.04},
+    {"id": "led.dx", "label": "両手LED X差 (上下並び)", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.01, "default_threshold": 0.08, "default_hysteresis": 0.03},
+    {"id": "led.dy", "label": "両手LED Y差 (左右並び)", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.01, "default_threshold": 0.15, "default_hysteresis": 0.03},
     {"id": "led.right.present", "label": "右手LED 検出", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 1.0, "default_threshold": 0.5, "default_hysteresis": 0.0},
     {"id": "led.right.x", "label": "右手LED 位置X", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.70, "default_hysteresis": 0.05},
     {"id": "led.right.y", "label": "右手LED 位置Y", "category": "led", "unit": "", "min": 0.0, "max": 1.0, "step": 0.02, "default_threshold": 0.35, "default_hysteresis": 0.05},
@@ -235,6 +237,9 @@ class GloveUdpReceiver:
         self._frames: dict[str, GloveFrame] = {}
         self._shot_until: dict[str, float] = {"right": 0.0, "left": 0.0}
         self._packet_count = 0
+        self._hz_window_start: dict[str, float] = {"right": 0.0, "left": 0.0}
+        self._hz_window_count: dict[str, int] = {"right": 0, "left": 0}
+        self._receive_hz: dict[str, float] = {"right": 0.0, "left": 0.0}
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -242,6 +247,10 @@ class GloveUdpReceiver:
         self._stop.clear()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+        except OSError:
+            pass
         self._sock.bind((self.host, self.port))
         self._sock.settimeout(0.25)
         self._thread = threading.Thread(target=self._run, name="GloveUdpReceiver", daemon=True)
@@ -269,13 +278,47 @@ class GloveUdpReceiver:
             except OSError:
                 break
 
+            # Drain any queued UDP packets so we always process the latest state with minimal latency.
+            batch = [raw]
+            self._sock.setblocking(False)
             try:
-                obj = json.loads(raw.decode("utf-8"))
-            except Exception:
-                continue
-            self.ingest_dict(obj)
+                for _ in range(32):
+                    try:
+                        more, _ = self._sock.recvfrom(4096)
+                        batch.append(more)
+                    except BlockingIOError:
+                        break
+                    except OSError:
+                        break
+            finally:
+                try:
+                    self._sock.settimeout(0.25)
+                except OSError:
+                    pass
 
-    def ingest_dict(self, obj: dict[str, Any], now: Optional[float] = None) -> Optional[GloveFrame]:
+            last_frame: Optional[GloveFrame] = None
+            now = time.monotonic()
+            for item in batch:
+                try:
+                    obj = json.loads(item.decode("utf-8"))
+                except Exception:
+                    continue
+                frame = self.ingest_dict(obj, now=now, notify=False)
+                if frame is not None:
+                    last_frame = frame
+
+            if last_frame is not None and self.on_frame is not None:
+                try:
+                    self.on_frame(last_frame)
+                except Exception:
+                    pass
+
+    def ingest_dict(
+        self,
+        obj: dict[str, Any],
+        now: Optional[float] = None,
+        notify: bool = True,
+    ) -> Optional[GloveFrame]:
         """Ingest a decoded glove packet dict (from UDP or embedded BLE)."""
         ts = time.monotonic() if now is None else now
         try:
@@ -288,13 +331,32 @@ class GloveUdpReceiver:
             if frame.shot:
                 self._shot_until[frame.side] = ts + 0.12
             self._packet_count += 1
+            start = self._hz_window_start[frame.side]
+            if start <= 0.0:
+                self._hz_window_start[frame.side] = ts
+                self._hz_window_count[frame.side] = 1
+            else:
+                self._hz_window_count[frame.side] += 1
+                elapsed = ts - start
+                if elapsed >= 0.5:
+                    self._receive_hz[frame.side] = self._hz_window_count[frame.side] / elapsed
+                    self._hz_window_start[frame.side] = ts
+                    self._hz_window_count[frame.side] = 0
 
-        if self.on_frame is not None:
+        if notify and self.on_frame is not None:
             try:
                 self.on_frame(frame)
             except Exception:
                 pass
         return frame
+
+    def receive_hz(self, side: str, max_age_sec: float = 0.5, now: Optional[float] = None) -> float:
+        ts = time.monotonic() if now is None else now
+        with self._lock:
+            frame = self._frames.get(side)
+            if frame is None or (ts - frame.received_at) > max_age_sec:
+                return 0.0
+            return self._receive_hz.get(side, 0.0)
 
     def latest(
         self,
@@ -348,7 +410,7 @@ class SensorSnapshot:
             "glove.left.connected",
         ):
             return True
-        if channel == "led.distance":
+        if channel in ("led.distance", "led.dx", "led.dy"):
             return self.led_left_ok and self.led_right_ok
         if channel.startswith("led.left."):
             return self.led_left_ok
@@ -384,6 +446,8 @@ def build_snapshot(
     vals["led.right.x"] = 0.5
     vals["led.right.y"] = 0.5
     vals["led.distance"] = 1.42
+    vals["led.dx"] = 1.0
+    vals["led.dy"] = 1.0
 
     face_ok = False
     led_ok = False
@@ -426,14 +490,12 @@ def build_snapshot(
             vals["led.right.size"] = float(led_right.size)
 
         if led_left_ok and led_right_ok:
+            dx_val = abs(vals["led.right.x"] - vals["led.left.x"])
+            dy_val = abs(vals["led.right.y"] - vals["led.left.y"])
             vals["led.both_present"] = 1.0
-            vals["led.distance"] = round(
-                math.hypot(
-                    vals["led.right.x"] - vals["led.left.x"],
-                    vals["led.right.y"] - vals["led.left.y"],
-                ),
-                3,
-            )
+            vals["led.dx"] = round(dx_val, 3)
+            vals["led.dy"] = round(dy_val, 3)
+            vals["led.distance"] = round(math.hypot(dx_val, dy_val), 3)
 
         led_hand = motion_frame.hand("led_green") or led_right
         if led_hand is None and motion_frame.hands:
@@ -463,7 +525,7 @@ def build_snapshot(
                 vals["face.detected"] = 1.0
             elif ch == "face.detected":
                 face_ok = v >= 0.5
-            elif ch == "led.distance":
+            elif ch in ("led.distance", "led.dx", "led.dy"):
                 led_ok = True
                 led_left_ok = True
                 led_right_ok = True
@@ -511,19 +573,19 @@ def build_snapshot(
                 glove_left_ok = v >= 0.5
 
         if (
-            "led.distance" not in overrides
-            and led_left_ok
+            led_left_ok
             and led_right_ok
             and any(k.startswith("led.left.") or k.startswith("led.right.") for k in overrides)
         ):
             vals["led.both_present"] = 1.0
-            vals["led.distance"] = round(
-                math.hypot(
-                    vals["led.right.x"] - vals["led.left.x"],
-                    vals["led.right.y"] - vals["led.left.y"],
-                ),
-                3,
-            )
+            dx_val = abs(vals["led.right.x"] - vals["led.left.x"])
+            dy_val = abs(vals["led.right.y"] - vals["led.left.y"])
+            if "led.dx" not in overrides:
+                vals["led.dx"] = round(dx_val, 3)
+            if "led.dy" not in overrides:
+                vals["led.dy"] = round(dy_val, 3)
+            if "led.distance" not in overrides:
+                vals["led.distance"] = round(math.hypot(dx_val, dy_val), 3)
 
         # Recompute derived fist/open if individual fingers were overridden
         for side in ("right", "left"):
@@ -593,6 +655,35 @@ class DryRunInputBackend:
         self.mouse_dx_total: int = 0
         self.mouse_dy_total: int = 0
         self.wheel_total: int = 0
+        self._batching: bool = False
+        self._kbd_dirty: bool = False
+        self._mouse_dirty: bool = False
+
+    def begin_batch(self) -> None:
+        self._batching = True
+        self._kbd_dirty = False
+        self._mouse_dirty = False
+
+    def flush(self) -> None:
+        self._batching = False
+        if self._kbd_dirty:
+            self._kbd_ui.syn()
+            self._kbd_dirty = False
+        if self._mouse_dirty:
+            self._mouse_ui.syn()
+            self._mouse_dirty = False
+
+    def _syn_kbd(self) -> None:
+        if self._batching:
+            self._kbd_dirty = True
+        else:
+            self._kbd_ui.syn()
+
+    def _syn_mouse(self) -> None:
+        if self._batching:
+            self._mouse_dirty = True
+        else:
+            self._mouse_ui.syn()
         self.last_mouse_dx: int = 0
         self.last_mouse_dy: int = 0
 
@@ -682,6 +773,35 @@ class UInputMouseKeyboardBackend:
         self.mouse_dx_total: int = 0
         self.mouse_dy_total: int = 0
         self.wheel_total: int = 0
+        self._batching: bool = False
+        self._kbd_dirty: bool = False
+        self._mouse_dirty: bool = False
+
+    def begin_batch(self) -> None:
+        self._batching = True
+        self._kbd_dirty = False
+        self._mouse_dirty = False
+
+    def flush(self) -> None:
+        self._batching = False
+        if self._kbd_dirty:
+            self._kbd_ui.syn()
+            self._kbd_dirty = False
+        if self._mouse_dirty:
+            self._mouse_ui.syn()
+            self._mouse_dirty = False
+
+    def _syn_kbd(self) -> None:
+        if self._batching:
+            self._kbd_dirty = True
+        else:
+            self._kbd_ui.syn()
+
+    def _syn_mouse(self) -> None:
+        if self._batching:
+            self._mouse_dirty = True
+        else:
+            self._mouse_ui.syn()
 
     @staticmethod
     def _build_key_map(ecodes: Any) -> dict[str, int]:
@@ -736,13 +856,13 @@ class UInputMouseKeyboardBackend:
         if lower in self._mouse_btn_map:
             self.pressed.add(lower)
             self._mouse_ui.write(self._ecodes.EV_KEY, self._mouse_btn_map[lower], 1)
-            self._mouse_ui.syn()
+            self._syn_mouse()
             self._record("down", lower)
             return
         if lower in self._key_map:
             self.pressed.add(lower)
             self._kbd_ui.write(self._ecodes.EV_KEY, self._key_map[lower], 1)
-            self._kbd_ui.syn()
+            self._syn_kbd()
             self._record("down", lower)
             return
         raise ValueError(f"Unsupported output key/button: {code!r}")
@@ -754,11 +874,11 @@ class UInputMouseKeyboardBackend:
         self.pressed.discard(lower)
         if lower in self._mouse_btn_map:
             self._mouse_ui.write(self._ecodes.EV_KEY, self._mouse_btn_map[lower], 0)
-            self._mouse_ui.syn()
+            self._syn_mouse()
             self._record("up", lower)
         elif lower in self._key_map:
             self._kbd_ui.write(self._ecodes.EV_KEY, self._key_map[lower], 0)
-            self._kbd_ui.syn()
+            self._syn_kbd()
             self._record("up", lower)
 
     def move_mouse(self, dx: int, dy: int) -> None:
@@ -772,19 +892,25 @@ class UInputMouseKeyboardBackend:
         if dy != 0:
             self._mouse_ui.write(self._ecodes.EV_REL, self._ecodes.REL_Y, dy)
             self.mouse_dy_total += dy
-        self._mouse_ui.syn()
+        self._syn_mouse()
 
     def scroll_wheel(self, delta: int) -> None:
         if delta == 0:
             return
         self._mouse_ui.write(self._ecodes.EV_REL, self._ecodes.REL_WHEEL, delta)
-        self._mouse_ui.syn()
+        self._syn_mouse()
         self.wheel_total += delta
         self._record("wheel", f"{delta:+d}")
 
     def release_all(self) -> None:
-        for code in sorted(self.pressed):
-            self.release(code)
+        was_batching = self._batching
+        self.begin_batch()
+        try:
+            for code in sorted(self.pressed):
+                self.release(code)
+        finally:
+            if not was_batching:
+                self.flush()
         self.last_mouse_dx = 0
         self.last_mouse_dy = 0
 
@@ -1157,53 +1283,61 @@ class UnifiedMapperEngine:
             for token in expired:
                 del self._tap_release_at[token]
 
-            # 3. Emit button/key transitions
-            for out in sorted(self._held_outputs - desired_outputs):
-                self.backend.release(out)
-            for out in sorted(desired_outputs - self._held_outputs):
-                self.backend.press(out)
-            self._held_outputs = desired_outputs
-            self._active_rule_ids = active_rules
+            # 3. Emit button/key transitions + 4. Axis outputs in one batched backend flush
+            begin_batch = getattr(self.backend, "begin_batch", None)
+            flush_batch = getattr(self.backend, "flush", None)
+            if callable(begin_batch):
+                begin_batch()
+            try:
+                for out in sorted(self._held_outputs - desired_outputs):
+                    self.backend.release(out)
+                for out in sorted(desired_outputs - self._held_outputs):
+                    self.backend.press(out)
+                self._held_outputs = desired_outputs
+                self._active_rule_ids = active_rules
 
-            # 4. Evaluate continuous AxisRules (mouse X/Y & wheel)
-            vel: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
-            active_axes: set[str] = set()
-            for axis in self.profile.axis_rules:
-                if not axis.enabled:
-                    self._axis_active[axis.id] = False
-                    continue
-                if not snapshot.is_channel_available(axis.channel):
-                    self._axis_active[axis.id] = False
-                    continue
+                # 4. Evaluate continuous AxisRules (mouse X/Y & wheel)
+                vel: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
+                active_axes: set[str] = set()
+                for axis in self.profile.axis_rules:
+                    if not axis.enabled:
+                        self._axis_active[axis.id] = False
+                        continue
+                    if not snapshot.is_channel_available(axis.channel):
+                        self._axis_active[axis.id] = False
+                        continue
 
-                gate_ok = True
-                for idx, cond in enumerate(axis.conditions):
-                    key = (f"axis:{axis.id}", idx)
-                    prev = self._cond_states.get(key, False)
-                    cur = evaluate_condition(cond, snapshot, prev)
-                    self._cond_states[key] = cur
-                    if not cur:
-                        gate_ok = False
-                if not gate_ok:
-                    self._axis_active[axis.id] = False
-                    continue
+                    gate_ok = True
+                    for idx, cond in enumerate(axis.conditions):
+                        key = (f"axis:{axis.id}", idx)
+                        prev = self._cond_states.get(key, False)
+                        cur = evaluate_condition(cond, snapshot, prev)
+                        self._cond_states[key] = cur
+                        if not cur:
+                            gate_ok = False
+                    if not gate_ok:
+                        self._axis_active[axis.id] = False
+                        continue
 
-                speed = compute_axis_velocity(axis, snapshot.values.get(axis.channel, 0.0))
-                is_moving = abs(speed) > 1e-6
-                self._axis_active[axis.id] = is_moving
-                if is_moving:
-                    active_axes.add(axis.id)
-                    vel[axis.target] += speed
+                    speed = compute_axis_velocity(axis, snapshot.values.get(axis.channel, 0.0))
+                    is_moving = abs(speed) > 1e-6
+                    self._axis_active[axis.id] = is_moving
+                    if is_moving:
+                        active_axes.add(axis.id)
+                        vel[axis.target] += speed
 
-            self._active_axis_ids = active_axes
+                self._active_axis_ids = active_axes
 
-            dx = self._consume_axis_delta("mouse_x", vel["mouse_x"], dt)
-            dy = self._consume_axis_delta("mouse_y", vel["mouse_y"], dt)
-            wheel_clicks += self._consume_axis_delta("mouse_wheel", vel["mouse_wheel"], dt)
+                dx = self._consume_axis_delta("mouse_x", vel["mouse_x"], dt)
+                dy = self._consume_axis_delta("mouse_y", vel["mouse_y"], dt)
+                wheel_clicks += self._consume_axis_delta("mouse_wheel", vel["mouse_wheel"], dt)
 
-            self.backend.move_mouse(dx, dy)
-            if wheel_clicks != 0:
-                self.backend.scroll_wheel(wheel_clicks)
+                self.backend.move_mouse(dx, dy)
+                if wheel_clicks != 0:
+                    self.backend.scroll_wheel(wheel_clicks)
+            finally:
+                if callable(flush_batch):
+                    flush_batch()
 
             return {
                 "pressed": sorted(self._held_outputs),

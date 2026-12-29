@@ -1469,6 +1469,7 @@
               <div style="margin-top:8px;">
                 <div class="kv-row"><span>加速度 (G)</span><strong id="imu-r-acc">0.00</strong></div>
                 <div class="kv-row"><span>ジャイロ (deg/s)</span><strong id="imu-r-gyr">0.0</strong></div>
+                <div class="kv-row"><span>受信レート</span><strong id="lat-gr-hz">0.0 Hz</strong></div>
               </div>
             </div>
 
@@ -1478,17 +1479,18 @@
               <div style="margin-top:8px;">
                 <div class="kv-row"><span>加速度 (G)</span><strong id="imu-l-acc">0.00</strong></div>
                 <div class="kv-row"><span>ジャイロ (deg/s)</span><strong id="imu-l-gyr">0.0</strong></div>
+                <div class="kv-row"><span>受信レート</span><strong id="lat-gl-hz">0.0 Hz</strong></div>
               </div>
             </div>
 
             <div class="metric-col glass-sheen">
               <h3><span>iPhone (LED・顔)</span><span class="muted mono" id="live-fps-chip">0.0 FPS</span></h3>
               <div class="kv-row"><span>両手LED距離</span><strong id="m-led-dist">--</strong></div>
+              <div class="kv-row"><span>両手LED X差 / Y差</span><strong id="m-led-dxdy">--</strong></div>
               <div class="kv-row"><span>LED X / Y</span><strong id="m-led-xy">0.50 / 0.50</strong></div>
               <div class="kv-row"><span>左手 / 右手 LED</span><strong id="m-led-lr">--</strong></div>
-              <div class="kv-row"><span>顔 Yaw</span><strong id="m-face-yaw">0.0°</strong></div>
-              <div class="kv-row"><span>顔 Pitch</span><strong id="m-face-pitch">0.0°</strong></div>
-              <div class="kv-row"><span>顔 Roll</span><strong id="m-face-roll">0.0°</strong></div>
+              <div class="kv-row"><span>顔 Yaw / Pitch / Roll</span><strong id="m-face-ypr">0.0° / 0.0° / 0.0°</strong></div>
+              <div class="kv-row"><span>PC処理 / 受信</span><strong id="m-lat-pc">0.00 ms · 0.0 Hz</strong></div>
             </div>
           </div>
         </div>
@@ -1664,6 +1666,7 @@
       selectedAxisIdx: 0,
       liveValues: {},
       liveSources: {},
+      liveLatency: {},
       toggleConditions: [],
       simMode: false,
       capturingRuleIdx: null,
@@ -2453,6 +2456,9 @@
       document.getElementById("imu-r-gyr").textContent = (v["glove.right.gyro_mag"] ?? 0).toFixed(1);
       document.getElementById("imu-l-acc").textContent = (v["glove.left.accel_mag"] ?? 0).toFixed(2);
       document.getElementById("imu-l-gyr").textContent = (v["glove.left.gyro_mag"] ?? 0).toFixed(1);
+      const lat = state.liveLatency || {};
+      document.getElementById("lat-gr-hz").textContent = `${(lat.glove_right_hz ?? 0).toFixed(1)} Hz`;
+      document.getElementById("lat-gl-hz").textContent = `${(lat.glove_left_hz ?? 0).toFixed(1)} Hz`;
       document.getElementById("live-fps-chip").textContent = `${(s.iphone_fps ?? 0).toFixed(1)} FPS`;
 
       const toCircleX = (n) => 30 + Math.max(0, Math.min(1, n)) * 280;
@@ -2474,6 +2480,7 @@
         rLink.setAttribute("opacity", "1");
         rS.setAttribute("opacity", "0");
         document.getElementById("m-led-dist").textContent = (v["led.distance"] ?? 0).toFixed(3);
+        document.getElementById("m-led-dxdy").textContent = `${(v["led.dx"] ?? 0).toFixed(3)} / ${(v["led.dy"] ?? 0).toFixed(3)}`;
         document.getElementById("m-led-lr").textContent = `${(v["led.left.x"] ?? 0).toFixed(2)} / ${(v["led.right.x"] ?? 0).toFixed(2)}`;
       } else {
         rL.setAttribute("opacity", "0");
@@ -2483,6 +2490,7 @@
         radarSmooth.tsy = toCircleY(v["led.y"] ?? 0.5);
         rS.setAttribute("opacity", s.led_ok ? "1" : "0");
         document.getElementById("m-led-dist").textContent = "--";
+        document.getElementById("m-led-dxdy").textContent = "--";
         document.getElementById("m-led-lr").textContent = "--";
       }
       document.getElementById("m-led-xy").textContent = `${(v["led.x"] ?? 0.5).toFixed(2)} / ${(v["led.y"] ?? 0.5).toFixed(2)}`;
@@ -2493,9 +2501,8 @@
       radarSmooth.tfx = s.face_ok ? 170 + Math.max(-1, Math.min(1, yaw / 45)) * 100 : 170;
       radarSmooth.tfy = s.face_ok ? 170 - Math.max(-1, Math.min(1, pitch / 35)) * 100 : 170;
       document.getElementById("face-dot").setAttribute("opacity", s.face_ok ? "1" : "0");
-      document.getElementById("m-face-yaw").textContent = `${yaw.toFixed(1)}°`;
-      document.getElementById("m-face-pitch").textContent = `${pitch.toFixed(1)}°`;
-      document.getElementById("m-face-roll").textContent = `${roll.toFixed(1)}°`;
+      document.getElementById("m-face-ypr").textContent = `${yaw.toFixed(1)}° / ${pitch.toFixed(1)}° / ${roll.toFixed(1)}°`;
+      document.getElementById("m-lat-pc").textContent = `${(lat.loop_ms ?? 0).toFixed(2)} ms · ${(lat.iphone_rx_hz ?? 0).toFixed(1)} Hz`;
     }
 
     // -----------------------------------------------------------------------
@@ -2723,6 +2730,7 @@
         const data = await api("/api/state");
         state.liveValues = data.values || {};
         state.liveSources = data.sources || {};
+        state.liveLatency = data.latency || {};
         state.outputMode = data.output_mode || "dry-run";
 
         if ((data.app_mode || "game") !== state.appMode) {

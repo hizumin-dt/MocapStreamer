@@ -133,6 +133,30 @@ class MocapPipelineTests(unittest.TestCase):
             finally:
                 sock.close()
 
+    def test_drain_latest_delivers_newest_frame(self) -> None:
+        with MocapReceiver(host="127.0.0.1", port=0, drain_latest=True) as rx:
+            port = rx.bound_port
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                for seq in range(1, 21):
+                    sock.sendto(make_ios_packet(seq=seq, yaw=float(seq)), ("127.0.0.1", port))
+
+                deadline = time.monotonic() + 1.5
+                while time.monotonic() < deadline:
+                    latest = rx.latest()
+                    if latest is not None and latest.seq == 20:
+                        break
+                    time.sleep(0.01)
+
+                latest = rx.latest()
+                self.assertIsNotNone(latest)
+                assert latest is not None
+                self.assertEqual(latest.seq, 20)
+                self.assertAlmostEqual(latest.face.yaw, 20.0)
+                self.assertEqual(rx.stats().packets_received, 20)
+            finally:
+                sock.close()
+
     def test_game_control_mapper(self) -> None:
         self.assertEqual(apply_deadzone(0.05, deadzone=0.1), 0.0)
         self.assertAlmostEqual(apply_deadzone(1.0, deadzone=0.1), 1.0)

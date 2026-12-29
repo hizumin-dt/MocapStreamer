@@ -777,6 +777,22 @@ private final class CapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBuf
 
         detected.sort { $0.normX < $1.normX }
 
+        // Prevent left/right label flipping (and filter jumps) when two LEDs align vertically (similar X).
+        if detected.count == 2,
+           abs(detected[1].normX - detected[0].normX) < 0.06,
+           let prevLeft = latestHands.first(where: { $0.side == "led_left" }),
+           let prevRight = latestHands.first(where: { $0.side == "led_right" }) {
+            let keepCost =
+                hypot(detected[0].normX - prevLeft.x, detected[0].normY - prevLeft.y) +
+                hypot(detected[1].normX - prevRight.x, detected[1].normY - prevRight.y)
+            let swapCost =
+                hypot(detected[0].normX - prevRight.x, detected[0].normY - prevRight.y) +
+                hypot(detected[1].normX - prevLeft.x, detected[1].normY - prevLeft.y)
+            if swapCost < keepCost {
+                detected.swapAt(0, 1)
+            }
+        }
+
         var results: [HandPayload] = []
         results.reserveCapacity(detected.count)
         var seenSides = Set<String>()

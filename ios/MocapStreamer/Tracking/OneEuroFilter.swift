@@ -60,14 +60,14 @@ struct OneEuroFilter {
     }
 }
 
-/// Composite One Euro Filter for face orientation and position.
+/// Composite One Euro Filter for face orientation and position (tuned for low-latency aim).
 struct FaceFilterBank {
-    private var yaw = OneEuroFilter(minCutoff: 1.5, beta: 0.05)
-    private var pitch = OneEuroFilter(minCutoff: 1.5, beta: 0.05)
-    private var roll = OneEuroFilter(minCutoff: 1.5, beta: 0.05)
-    private var x = OneEuroFilter(minCutoff: 2.0, beta: 0.12)
-    private var y = OneEuroFilter(minCutoff: 2.0, beta: 0.12)
-    private var size = OneEuroFilter(minCutoff: 1.2, beta: 0.05)
+    private var yaw = OneEuroFilter(minCutoff: 2.5, beta: 0.18)
+    private var pitch = OneEuroFilter(minCutoff: 2.5, beta: 0.18)
+    private var roll = OneEuroFilter(minCutoff: 2.2, beta: 0.15)
+    private var x = OneEuroFilter(minCutoff: 2.8, beta: 0.22)
+    private var y = OneEuroFilter(minCutoff: 2.8, beta: 0.22)
+    private var size = OneEuroFilter(minCutoff: 1.8, beta: 0.10)
 
     mutating func reset() {
         yaw.reset()
@@ -93,15 +93,15 @@ struct FaceFilterBank {
     }
 }
 
-/// Composite One Euro Filter for a single hand slot.
+/// Composite One Euro Filter for a single hand/LED slot (low-latency response).
 struct HandFilterBank {
-    private var x = OneEuroFilter(minCutoff: 2.2, beta: 0.18)
-    private var y = OneEuroFilter(minCutoff: 2.2, beta: 0.18)
-    private var wristX = OneEuroFilter(minCutoff: 2.2, beta: 0.18)
-    private var wristY = OneEuroFilter(minCutoff: 2.2, beta: 0.18)
-    private var size = OneEuroFilter(minCutoff: 1.5, beta: 0.08)
-    private var pinch = OneEuroFilter(minCutoff: 2.5, beta: 0.15)
-    private var openness = OneEuroFilter(minCutoff: 2.0, beta: 0.12)
+    private var x = OneEuroFilter(minCutoff: 3.5, beta: 0.30)
+    private var y = OneEuroFilter(minCutoff: 3.5, beta: 0.30)
+    private var wristX = OneEuroFilter(minCutoff: 3.5, beta: 0.30)
+    private var wristY = OneEuroFilter(minCutoff: 3.5, beta: 0.30)
+    private var size = OneEuroFilter(minCutoff: 2.2, beta: 0.15)
+    private var pinch = OneEuroFilter(minCutoff: 3.0, beta: 0.22)
+    private var openness = OneEuroFilter(minCutoff: 2.6, beta: 0.18)
 
     mutating func reset() {
         x.reset()

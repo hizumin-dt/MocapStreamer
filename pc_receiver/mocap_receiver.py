@@ -143,11 +143,13 @@ class MocapReceiver:
         port: int = 9000,
         on_frame: Optional[Callable[[MotionFrame], None]] = None,
         buffer_size: int = 4096,
+        drain_latest: bool = False,
     ) -> None:
         self.host = host
         self.port = port
         self._on_frame = on_frame
         self._buffer_size = buffer_size
+        self._drain_latest = drain_latest
 
         self._sock: Optional[socket.socket] = None
         self._thread: Optional[threading.Thread] = None
@@ -250,38 +252,63 @@ class MocapReceiver:
                 break
 
             now = time.monotonic()
-            try:
-                frame = MotionFrame.from_json_bytes(raw, received_at=now, sender=addr)
-            except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+            packets: list[tuple[bytes, tuple[str, int]]] = [(raw, addr)]
+            if self._drain_latest:
+                self._sock.setblocking(False)
+                try:
+                    for _ in range(32):
+                        try:
+                            more_raw, more_addr = self._sock.recvfrom(self._buffer_size)
+                            packets.append((more_raw, more_addr))
+                        except BlockingIOError:
+                            break
+                        except OSError:
+                            break
+                finally:
+                    try:
+                        self._sock.settimeout(0.2)
+                    except OSError:
+                        pass
+
+            latest_accepted: Optional[MotionFrame] = None
+            for pkt_raw, pkt_addr in packets:
+                try:
+                    frame = MotionFrame.from_json_bytes(pkt_raw, received_at=now, sender=pkt_addr)
+                except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+                    with self._lock:
+                        self._malformed_packets += 1
+                    continue
+
+                window_count += 1
+                elapsed = now - window_start
+                new_fps: Optional[float] = None
+                if elapsed >= 0.5:
+                    new_fps = window_count / elapsed
+                    window_count = 0
+                    window_start = now
+
+                accepted = False
                 with self._lock:
-                    self._malformed_packets += 1
-                continue
+                    # Handle stream restart (seq wraps back near 1) vs out-of-order stale UDP packet
+                    if self._last_seq < 0 or frame.seq > self._last_seq or (self._last_seq - frame.seq) > 100:
+                        if self._last_seq >= 0 and frame.seq > self._last_seq + 1:
+                            self._packets_dropped += frame.seq - self._last_seq - 1
+                        self._last_seq = frame.seq
+                        self._latest_frame = frame
+                        accepted = True
 
-            window_count += 1
-            elapsed = now - window_start
-            new_fps: Optional[float] = None
-            if elapsed >= 0.5:
-                new_fps = window_count / elapsed
-                window_count = 0
-                window_start = now
+                    self._packets_received += 1
+                    self._last_sender = f"{pkt_addr[0]}:{pkt_addr[1]}"
+                    if new_fps is not None:
+                        self._receive_fps = new_fps
 
-            accepted = False
-            with self._lock:
-                # Handle stream restart (seq wraps back near 1) vs out-of-order stale UDP packet
-                if self._last_seq < 0 or frame.seq > self._last_seq or (self._last_seq - frame.seq) > 100:
-                    if self._last_seq >= 0 and frame.seq > self._last_seq + 1:
-                        self._packets_dropped += frame.seq - self._last_seq - 1
-                    self._last_seq = frame.seq
-                    self._latest_frame = frame
-                    accepted = True
+                if accepted:
+                    latest_accepted = frame
+                    if not self._drain_latest and self._on_frame is not None:
+                        self._on_frame(frame)
 
-                self._packets_received += 1
-                self._last_sender = f"{addr[0]}:{addr[1]}"
-                if new_fps is not None:
-                    self._receive_fps = new_fps
-
-            if accepted and self._on_frame is not None:
-                self._on_frame(frame)
+            if self._drain_latest and latest_accepted is not None and self._on_frame is not None:
+                self._on_frame(latest_accepted)
 
 
 def list_local_ips() -> list[tuple[str, str]]:

@@ -316,6 +316,151 @@ class TestMapperEngine(unittest.TestCase):
         self.assertAlmostEqual(snap_close.values["led.distance"], 0.1, places=3)
         self.assertEqual(engine.update(snap_close, now=1.04)["pressed"], ["e"])
 
+    def test_dual_led_vertical_alignment_dx_dy_and_single_hand_safety(self) -> None:
+        profile = MapperProfile(
+            name="Vertical LED Test",
+            action_rules=(
+                ActionRule(
+                    id="x_aligned_any",
+                    name="LED X一致 -> v",
+                    conditions=(Condition("led.dx", "<=", 0.08, hysteresis=0.03),),
+                    outputs=("v",),
+                    mode="hold",
+                ),
+                ActionRule(
+                    id="vertical_stacked",
+                    name="LED 上下並び (X一致 & Y離れ) -> q",
+                    conditions=(
+                        Condition("led.dx", "<=", 0.08, hysteresis=0.03),
+                        Condition("led.dy", ">=", 0.15, hysteresis=0.03),
+                    ),
+                    outputs=("q",),
+                    mode="hold",
+                ),
+            ),
+        )
+        backend = DryRunInputBackend()
+        engine = UnifiedMapperEngine(profile, backend)
+
+        # Single LED only -> led.dx / led.dy unavailable -> must NOT fire
+        snap_single = build_snapshot(motion_frame=_make_motion_frame(led_x=0.5, led_y=0.5, led_present=True))
+        self.assertFalse(snap_single.is_channel_available("led.dx"))
+        self.assertFalse(snap_single.is_channel_available("led.dy"))
+        self.assertEqual(engine.update(snap_single, now=1.0)["pressed"], [])
+
+        # Horizontally aligned (dx=0.50, dy=0.00) -> neither fires
+        horiz_frame = MotionFrame(
+            version=1,
+            seq=2,
+            ts=2.0,
+            camera_fps=60.0,
+            face=FaceData(),
+            hands=(
+                HandData("led_left", 0.25, 0.50, 0.25, 0.50, 0.1, 0.0, 0.0, 0.9),
+                HandData("led_right", 0.75, 0.50, 0.75, 0.50, 0.1, 0.0, 0.0, 0.9),
+            ),
+            received_at=time.monotonic(),
+        )
+        snap_horiz = build_snapshot(motion_frame=horiz_frame)
+        self.assertAlmostEqual(snap_horiz.values["led.dx"], 0.5, places=3)
+        self.assertAlmostEqual(snap_horiz.values["led.dy"], 0.0, places=3)
+        self.assertEqual(engine.update(snap_horiz, now=1.02)["pressed"], [])
+
+        # Touching together (dx=0.01, dy=0.02) -> only x_aligned_any fires, not vertical_stacked
+        touch_frame = MotionFrame(
+            version=1,
+            seq=3,
+            ts=3.0,
+            camera_fps=60.0,
+            face=FaceData(),
+            hands=(
+                HandData("led_left", 0.50, 0.50, 0.50, 0.50, 0.1, 0.0, 0.0, 0.9),
+                HandData("led_right", 0.51, 0.52, 0.51, 0.52, 0.1, 0.0, 0.0, 0.9),
+            ),
+            received_at=time.monotonic(),
+        )
+        snap_touch = build_snapshot(motion_frame=touch_frame)
+        self.assertEqual(engine.update(snap_touch, now=1.04)["pressed"], ["v"])
+
+        # Vertically stacked (dx=0.02, dy=0.40) -> both 'q' and 'v' fire
+        vert_frame = MotionFrame(
+            version=1,
+            seq=4,
+            ts=4.0,
+            camera_fps=60.0,
+            face=FaceData(),
+            hands=(
+                HandData("led_left", 0.50, 0.25, 0.50, 0.25, 0.1, 0.0, 0.0, 0.9),
+                HandData("led_right", 0.52, 0.65, 0.52, 0.65, 0.1, 0.0, 0.0, 0.9),
+            ),
+            received_at=time.monotonic(),
+        )
+        snap_vert = build_snapshot(motion_frame=vert_frame)
+        self.assertAlmostEqual(snap_vert.values["led.dx"], 0.02, places=3)
+        self.assertAlmostEqual(snap_vert.values["led.dy"], 0.40, places=3)
+        self.assertEqual(engine.update(snap_vert, now=1.06)["pressed"], ["q", "v"])
+
+        # Overrides recompute led.dx / led.dy from led.left.* and led.right.*
+        snap_ov = build_snapshot(
+            overrides={"led.left.x": 0.48, "led.right.x": 0.51, "led.left.y": 0.20, "led.right.y": 0.70}
+        )
+        self.assertTrue(snap_ov.is_channel_available("led.dx"))
+        self.assertAlmostEqual(snap_ov.values["led.dx"], 0.03, places=3)
+        self.assertAlmostEqual(snap_ov.values["led.dy"], 0.50, places=3)
+
+        # Direct override of led.dx marks dual LED available
+        snap_ov_direct = build_snapshot(overrides={"led.dx": 0.04})
+        self.assertTrue(snap_ov_direct.is_channel_available("led.dx"))
+        self.assertAlmostEqual(snap_ov_direct.values["led.dx"], 0.04, places=3)
+
+    def test_batched_backend_flush_once_per_tick(self) -> None:
+        class SpyBatchedBackend(DryRunInputBackend):
+            def __init__(self) -> None:
+                super().__init__()
+                self.begin_calls = 0
+                self.flush_calls = 0
+
+            def begin_batch(self) -> None:
+                self.begin_calls += 1
+
+            def flush(self) -> None:
+                self.flush_calls += 1
+
+        profile = MapperProfile(
+            name="Batch Test",
+            action_rules=(
+                ActionRule(
+                    id="multi_out",
+                    name="Multi key",
+                    conditions=(Condition("glove.right.index", ">=", 0.7),),
+                    outputs=("w", "shift", "mouse_left"),
+                    mode="hold",
+                ),
+            ),
+            axis_rules=(
+                AxisRule(
+                    id="yaw_x",
+                    name="Yaw",
+                    channel="face.yaw",
+                    target="mouse_x",
+                    deadzone=2.0,
+                    sensitivity=20.0,
+                    curve=1.0,
+                ),
+            ),
+        )
+        backend = SpyBatchedBackend()
+        engine = UnifiedMapperEngine(profile, backend)
+        snap = build_snapshot(
+            motion_frame=_make_motion_frame(yaw=12.0),
+            glove_right=_make_glove(index=0.9),
+        )
+        engine.update(snap, now=1.0)
+        self.assertEqual(backend.begin_calls, 1)
+        self.assertEqual(backend.flush_calls, 1)
+        self.assertEqual(backend.pressed, {"w", "shift", "mouse_left"})
+        self.assertGreater(backend.mouse_dx_total, 0)
+
 
 class TestMapperAppIntegration(unittest.TestCase):
     def _http_json(self, base_url: str, path: str, method: str = "GET", body: dict | None = None) -> dict:
@@ -414,6 +559,15 @@ class TestMapperAppIntegration(unittest.TestCase):
                 self.assertTrue(state["sources"]["glove_right_ok"])
                 self.assertIn("mouse_left", state["engine"]["pressed"])
                 self.assertIn("custom_shoot", state["engine"]["active_rules"])
+                self.assertIn("latency", state)
+                self.assertIn("loop_ms", state["latency"])
+                self.assertIn("iphone_rx_hz", state["latency"])
+                self.assertIn("glove_right_hz", state["latency"])
+
+                channels_resp = self._http_json(base_url, "/api/channels")
+                channel_ids = {c["id"] for c in channels_resp["channels"]}
+                self.assertIn("led.dx", channel_ids)
+                self.assertIn("led.dy", channel_ids)
 
                 # 4. Emergency stop clears keys & stays dry-run
                 estop = self._http_json(base_url, "/api/emergency-stop", method="POST", body={})

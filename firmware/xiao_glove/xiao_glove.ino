@@ -100,12 +100,14 @@ static const uint8_t PIN_MOTOR_AIN1 = D6;
 static const uint8_t PIN_MOTOR_AIN2 = D7;
 
 // ============================================================================
-// Sampling / Filtering configuration
+// Sampling / Filtering configuration (tuned for low-latency BLE streaming)
 // ============================================================================
 static const uint32_t SERIAL_BAUD       = 115200;
-static const uint32_t SEND_INTERVAL_US  = 16667;   // ~60 Hz
-static const float    EMA_ALPHA         = 0.25f;   // 0..1 (higher = faster response)
-static const uint8_t  ADC_OVERSAMPLES   = 16;      // Samples averaged per finger per frame
+static const uint32_t SEND_INTERVAL_US  = 8333;    // ~120 Hz (matches 7.5-15ms BLE interval)
+static const float    EMA_ALPHA         = 0.50f;   // 0..1 (~8ms time constant at 120Hz)
+static const uint8_t  ADC_OVERSAMPLES   = 4;       // Fast oversampling per finger per frame
+static const uint16_t BLE_CONN_MIN_ITVL = 0x0006;  // 7.5 ms (units of 1.25 ms)
+static const uint16_t BLE_CONN_MAX_ITVL = 0x000C;  // 15.0 ms (units of 1.25 ms)
 
 // Default 12-bit ADC calibration values (0..4095).
 // Works whether bending INCREASES or DECREASES the ADC value.
@@ -466,6 +468,7 @@ static void pollSerial() {
 static void initImu() {
 #if ENABLE_ONBOARD_IMU
   if (onboardImu.begin() == 0) {
+    Wire.setClock(400000); // Fast-mode I2C (400 kHz) to reduce IMU readout time
     imuReady = true;
     Serial.println("{\"event\":\"imu_ready\",\"chip\":\"LSM6DS3\"}");
   } else {
@@ -494,11 +497,19 @@ static void sampleImu() {
 // ============================================================================
 // JSON packet output
 // ============================================================================
-static void sendPacket() {
+static void sendPacket(uint32_t currentSeq) {
+  // Never let USB CDC Serial stall the BLE loop when no serial monitor is reading.
+  if (!Serial) {
+    return;
+  }
+  if (bleReady && BLE.connected() && Serial.availableForWrite() < 64) {
+    return;
+  }
+
   Serial.print("{\"side\":\"");
   Serial.print(HAND_SIDE);
   Serial.print("\",\"seq\":");
-  Serial.print(seqNum++);
+  Serial.print(currentSeq);
   Serial.print(",\"fingers\":{");
   for (uint8_t i = 0; i < NUM_FINGERS; ++i) {
     if (i > 0) Serial.print(',');
@@ -554,6 +565,7 @@ static void initBle() {
 
   BLE.setLocalName(BLE_DEVICE_NAME);
   BLE.setDeviceName(BLE_DEVICE_NAME);
+  BLE.setConnectionInterval(BLE_CONN_MIN_ITVL, BLE_CONN_MAX_ITVL);
   BLE.setAdvertisedService(gloveService);
 
   gloveService.addCharacteristic(gloveDataChar);
@@ -672,8 +684,8 @@ void loop() {
     sampleSensors();
     sampleImu();
     updateTrigger();
-    uint32_t frameSeq = seqNum;
-    sendPacket();
+    uint32_t frameSeq = seqNum++;
     sendBlePacket(frameSeq);
+    sendPacket(frameSeq);
   }
 }

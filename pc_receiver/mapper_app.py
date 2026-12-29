@@ -363,6 +363,8 @@ class MapperRuntime:
 
         self._overrides: dict[str, float] = {}
         self._last_snapshot: SensorSnapshot = build_snapshot()
+        self._step_ms_ema: float = 0.0
+        self._step_count: int = 0
         self._output_mode = "dry-run"
         self._app_mode = "desktop" if initial_app_mode == "desktop" else "game"
         self._active_profile_by_mode: dict[str, str] = {
@@ -394,6 +396,7 @@ class MapperRuntime:
         self._iphone_rx = MocapReceiver(
             port=self.iphone_port,
             on_frame=lambda _f: self._wake.set(),
+            drain_latest=True,
         )
         self._glove_rx = GloveUdpReceiver(
             port=self.glove_port,
@@ -491,7 +494,8 @@ class MapperRuntime:
         self._glove_rx.ingest_dict(obj)
 
     def _loop(self) -> None:
-        tick_interval = 1.0 / 60.0
+        # 120Hz fallback for crisp mouse axis interpolation & tap release; wakes immediately on packet arrival.
+        tick_interval = 1.0 / 120.0
         while not self._stop.is_set():
             self._wake.wait(timeout=tick_interval)
             self._wake.clear()
@@ -553,6 +557,7 @@ class MapperRuntime:
 
     def step_once(self, now: Optional[float] = None) -> SensorSnapshot:
         """Compute one snapshot and advance the engine (also useful for deterministic tests)."""
+        t0 = time.perf_counter()
         ts = time.monotonic() if now is None else now
         motion_frame = self._iphone_rx.latest(max_age_sec=self.stale_sec)
         g_right, r_shot = self._glove_rx.latest("right", max_age_sec=self.stale_sec, now=ts)
@@ -571,8 +576,14 @@ class MapperRuntime:
         )
         self._update_mode_toggle(snapshot, ts)
         self.engine.update(snapshot, now=ts)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
         with self._lock:
             self._last_snapshot = snapshot
+            self._step_count += 1
+            if self._step_ms_ema <= 0.0:
+                self._step_ms_ema = elapsed_ms
+            else:
+                self._step_ms_ema = self._step_ms_ema * 0.85 + elapsed_ms * 0.15
         return snapshot
 
     # --- App Mode (game vs desktop) & Gesture Toggle ---
@@ -810,7 +821,9 @@ class MapperRuntime:
             app_mode = self._app_mode
             active_profile_id = self._active_profile_id
             overrides = dict(self._overrides)
+            step_ms = self._step_ms_ema
         engine_state = self.engine.status_snapshot()
+        rx_stats = self._iphone_rx.stats()
         return {
             "app_mode": app_mode,
             "mode_toggle": self.mode_toggle_dict(),
@@ -818,6 +831,13 @@ class MapperRuntime:
             "active_profile_id": active_profile_id,
             "ports": {"iphone_udp": self.iphone_port, "glove_udp": self.glove_port},
             "ble": self._ble.status_dict(),
+            "latency": {
+                "loop_ms": round(step_ms, 3),
+                "iphone_rx_hz": round(rx_stats.receive_fps, 1),
+                "iphone_dropped": rx_stats.packets_dropped,
+                "glove_right_hz": round(self._glove_rx.receive_hz("right", max_age_sec=self.stale_sec), 1),
+                "glove_left_hz": round(self._glove_rx.receive_hz("left", max_age_sec=self.stale_sec), 1),
+            },
             "sources": {
                 "face_ok": snap.face_ok,
                 "led_ok": snap.led_ok,
