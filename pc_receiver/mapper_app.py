@@ -394,7 +394,7 @@ class MapperRuntime:
 
         profile = self._load_initial_profile(initial_profile)
         backend = DryRunInputBackend()
-        self.engine = UnifiedMapperEngine(profile, backend)
+        self.engine = UnifiedMapperEngine(profile, backend, on_haptic=self._handle_haptic)
 
         self._iphone_rx = MocapReceiver(
             port=self.iphone_port,
@@ -731,6 +731,21 @@ class MapperRuntime:
 
     def send_ble_command(self, target: str, command: str) -> dict[str, Any]:
         return self._ble.send_command(target, command)
+
+    def _handle_haptic(self, _rule_id: str, target: str) -> None:
+        """Fire SHOT recoil pulse(s) asynchronously so the 120Hz mapper loop never blocks."""
+        if not self._ble.enabled:
+            return
+        sides = ("right", "left") if target == "both" else (target,)
+
+        def _dispatch() -> None:
+            for side in sides:
+                try:
+                    self._ble.send_command(side, "SHOT")
+                except Exception:
+                    pass
+
+        threading.Thread(target=_dispatch, name="HapticShot", daemon=True).start()
 
     # --- Output Mode & Safety ---
 

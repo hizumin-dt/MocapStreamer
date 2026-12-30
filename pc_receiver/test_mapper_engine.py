@@ -507,6 +507,57 @@ class TestMapperEngine(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             create_native_input_backend(platform="win32")
 
+    def test_haptic_single_and_continuous_repeat(self) -> None:
+        haptic_log: list[tuple[str, str]] = []
+        profile = MapperProfile(
+            name="Haptic Test",
+            action_rules=(
+                ActionRule(
+                    id="semi_shot",
+                    name="Single pulse",
+                    conditions=(Condition("glove.left.index", ">=", 0.7),),
+                    outputs=("q",),
+                    mode="hold",
+                    haptic="left",
+                    haptic_repeat_ms=0,
+                ),
+                ActionRule(
+                    id="auto_shot",
+                    name="Continuous recoil",
+                    conditions=(Condition("glove.right.index", ">=", 0.7),),
+                    outputs=("mouse_left",),
+                    mode="hold",
+                    haptic="right",
+                    haptic_repeat_ms=150,
+                ),
+            ),
+        )
+        backend = DryRunInputBackend()
+        engine = UnifiedMapperEngine(profile, backend, on_haptic=lambda rid, tgt: haptic_log.append((rid, tgt)))
+
+        snap_hold = build_snapshot(
+            glove_right=_make_glove(side="right", index=0.9),
+            glove_left=_make_glove(side="left", index=0.9),
+        )
+        engine.update(snap_hold, now=1.00)
+        self.assertEqual(haptic_log, [("semi_shot", "left"), ("auto_shot", "right")])
+
+        # 80ms later: neither repeats
+        engine.update(snap_hold, now=1.08)
+        self.assertEqual(len(haptic_log), 2)
+
+        # 160ms later: only auto_shot repeats (semi_shot stays single-pulse)
+        engine.update(snap_hold, now=1.16)
+        self.assertEqual(haptic_log, [("semi_shot", "left"), ("auto_shot", "right"), ("auto_shot", "right")])
+
+        # Release: no more pulses
+        snap_off = build_snapshot(
+            glove_right=_make_glove(side="right", index=0.0),
+            glove_left=_make_glove(side="left", index=0.0),
+        )
+        engine.update(snap_off, now=1.50)
+        self.assertEqual(len(haptic_log), 3)
+
 
 class TestMapperAppIntegration(unittest.TestCase):
     def _http_json(self, base_url: str, path: str, method: str = "GET", body: dict | None = None) -> dict:

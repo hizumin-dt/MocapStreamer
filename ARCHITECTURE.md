@@ -157,6 +157,8 @@
   - **C案（Windows スキャンコード対応）**: `WindowsSendInputBackend` に PS/2 Set 1 ハードウェアスキャンコード（`KEYEVENTF_SCANCODE`）送信を追加し、フルスクリーン 3D ゲームの入力互換性を強化。
   - **iOS UI 統一**: `ContentView.swift` / `CameraPreviewView.swift` を OLED 向けの **黒ベース・モノクロ Liquid Glass**（`preferredColorScheme(.dark)`・絵文字不使用・白開始/赤停止ボタン・モノクロ高コントラストオーバーレイ）へ刷新し、2点LED検出時に `X差 / Y差 (%)` を iPhone 上へ表示。
   - Web UI 条件カードの `>=` / `<=` / `範囲内` / `範囲外` を視覚化：プルダウンを `以上 (>=)` / `以下 (<=)` に変更し、**スライダー上で ON になる範囲を黒塗り**、さらに **SVG アニメーション小窓内に ON 範囲（扇形・帯・円内外）を直接網掛け表示**（テキストバッジは廃止）。
+  - **ルール連動ハプティクス（単発・連続リコイル）**: `ActionRule` に `haptic`（`right` / `left` / `both`）と `haptic_repeat_ms`（`0`=単発、`>0`=長押し中の連続振動間隔）を追加し、`mapper_app.py` から非同期で BLE `SHOT` を送信。Web UI ルール編集パネルと `game/fps_face_ads_gyro.json` の射撃ルール（右手・`150ms`連続）に反映。
+  - `face.yaw` の SVG プレビューを正面顔から **真上視点（上=モニター、下=自分）＋扇形 ON 網掛け** へ変更し、左右回転の向きを直感化。
 - **2026-12-29**:
   - 緑LEDの上下並び検知用チャンネル `led.dx` / `led.dy` を追加（`mapper_engine.py`・Web UI・テスト）。
   - iOS側で2点LED上下並び時の左右ラベル反転によるフィルタ飛びを防止（`MotionTracker.swift`）。

@@ -20,7 +20,9 @@
       "mode": "hold",
       "tap_ms": 80,
       "cooldown_ms": 150,
-      "suppresses": []
+      "suppresses": [],
+      "haptic": "right",
+      "haptic_repeat_ms": 150
     },
     {
       "id": "ads_thumb",

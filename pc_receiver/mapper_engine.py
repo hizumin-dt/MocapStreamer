@@ -1282,9 +1282,11 @@ class ActionRule:
     cooldown_ms: int = 200
     enabled: bool = True
     suppresses: tuple[str, ...] = field(default_factory=tuple)
+    haptic: str = ""  # "", "right", "left", "both"
+    haptic_repeat_ms: int = 0  # 0 = single pulse on press; >0 = repeat while held
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "id": self.id,
             "name": self.name,
             "enabled": self.enabled,
@@ -1295,12 +1297,20 @@ class ActionRule:
             "cooldown_ms": self.cooldown_ms,
             "suppresses": list(self.suppresses),
         }
+        if self.haptic:
+            out["haptic"] = self.haptic
+        if self.haptic_repeat_ms > 0:
+            out["haptic_repeat_ms"] = self.haptic_repeat_ms
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ActionRule":
         mode = str(data.get("mode", "hold")).lower()
         if mode not in ("hold", "tap"):
             raise ValueError(f"Unsupported rule mode: {mode!r}")
+        haptic_raw = str(data.get("haptic", "") or "").strip().lower()
+        if haptic_raw not in ("", "right", "left", "both"):
+            raise ValueError(f"Unsupported haptic target: {haptic_raw!r}")
         return cls(
             id=str(data["id"]),
             name=str(data.get("name") or data["id"]),
@@ -1311,6 +1321,8 @@ class ActionRule:
             tap_ms=max(10, int(data.get("tap_ms", 80))),
             cooldown_ms=max(0, int(data.get("cooldown_ms", 200))),
             suppresses=tuple(str(s) for s in (data.get("suppresses") or [])),
+            haptic=haptic_raw,
+            haptic_repeat_ms=max(0, int(data.get("haptic_repeat_ms", 0))),
         )
 
 
@@ -1460,15 +1472,22 @@ def compute_axis_velocity(rule: AxisRule, value: float) -> float:
 class UnifiedMapperEngine:
     """Evaluates ActionRules and AxisRules on every tick and drives an InputBackend."""
 
-    def __init__(self, profile: MapperProfile, backend: InputBackend) -> None:
+    def __init__(
+        self,
+        profile: MapperProfile,
+        backend: InputBackend,
+        on_haptic: Optional[Callable[[str, str], None]] = None,
+    ) -> None:
         self._lock = threading.RLock()
         self.profile = profile
         self.backend = backend
+        self.on_haptic = on_haptic
 
         self._cond_states: dict[tuple[str, int], bool] = {}
         self._rule_active: dict[str, bool] = {}
         self._axis_active: dict[str, bool] = {}
         self._last_tap_at: dict[str, float] = {}
+        self._last_haptic_at: dict[str, float] = {}
         self._tap_release_at: dict[tuple[str, str], float] = {}
         self._held_outputs: set[str] = set()
         self._axis_accum: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
@@ -1484,6 +1503,7 @@ class UnifiedMapperEngine:
             self._rule_active.clear()
             self._axis_active.clear()
             self._last_tap_at.clear()
+            self._last_haptic_at.clear()
             self._axis_accum = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
 
     def set_backend(self, backend: InputBackend) -> None:
@@ -1548,6 +1568,7 @@ class UnifiedMapperEngine:
             # 2. Compute desired held keys/buttons & tap pulses
             desired_outputs: set[str] = set()
             active_rules: set[str] = set()
+            haptic_events: list[tuple[str, str]] = []
             wheel_clicks = 0
 
             for rule in self.profile.action_rules:
@@ -1556,6 +1577,15 @@ class UnifiedMapperEngine:
                 self._rule_active[rule.id] = now_active
                 if now_active:
                     active_rules.add(rule.id)
+
+                if rule.haptic and now_active:
+                    last_h = self._last_haptic_at.get(rule.id, -1e9)
+                    if not was_active:
+                        self._last_haptic_at[rule.id] = ts
+                        haptic_events.append((rule.id, rule.haptic))
+                    elif rule.haptic_repeat_ms > 0 and (ts - last_h) * 1000.0 >= max(120, rule.haptic_repeat_ms):
+                        self._last_haptic_at[rule.id] = ts
+                        haptic_events.append((rule.id, rule.haptic))
 
                 if rule.mode == "hold":
                     if now_active:
@@ -1647,7 +1677,7 @@ class UnifiedMapperEngine:
                 if callable(flush_batch):
                     flush_batch()
 
-            return {
+            result = {
                 "pressed": sorted(self._held_outputs),
                 "active_rules": sorted(self._active_rule_ids),
                 "active_axes": sorted(self._active_axis_ids),
@@ -1655,6 +1685,15 @@ class UnifiedMapperEngine:
                 "dy": dy,
                 "wheel": wheel_clicks,
             }
+
+        if self.on_haptic is not None and haptic_events:
+            for rule_id, target in haptic_events:
+                try:
+                    self.on_haptic(rule_id, target)
+                except Exception:
+                    pass
+
+        return result
 
     def _consume_axis_delta(self, target: str, velocity: float, dt: float) -> int:
         if abs(velocity) < 1e-6:

@@ -2678,17 +2678,16 @@
       if (channelId === "face.yaw" || channelId === "face.pitch" || channelId === "face.roll") {
         const renderHead = (v, stroke, fill, opacity = 1) => {
           if (channelId === "face.yaw") {
-            const ox = clampVal(v / 60, -1, 1) * 9.5;
-            const eyeSpread = 6.5 * (1 - Math.abs(ox) * 0.025);
-            const noseX = 38 + ox * 1.15;
-            const mouthX = 38 + ox * 0.95;
+            // Top-down view facing the screen (up = forward toward monitor):
+            // turning YOUR head right (+yaw) rotates clockwise to the right.
+            const rot = clampVal(v, -60, 60);
             return `
-              <g opacity="${opacity}">
-                <circle cx="38" cy="38" r="21" fill="${fill}" stroke="${stroke}" stroke-width="1.7"/>
-                <circle cx="${(38 - eyeSpread + ox).toFixed(1)}" cy="33.5" r="1.9" fill="${stroke}"/>
-                <circle cx="${(38 + eyeSpread + ox).toFixed(1)}" cy="33.5" r="1.9" fill="${stroke}"/>
-                <line x1="${noseX.toFixed(1)}" y1="36.5" x2="${noseX.toFixed(1)}" y2="40.5" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>
-                <path d="M ${(mouthX - 3.6).toFixed(1)} 45 Q ${mouthX.toFixed(1)} 47.6 ${(mouthX + 3.6).toFixed(1)} 45" fill="none" stroke="${stroke}" stroke-width="1.5" stroke-linecap="round"/>
+              <g transform="rotate(${rot.toFixed(1)} 38 41)" opacity="${opacity}">
+                <ellipse cx="22.5" cy="41" rx="2.6" ry="5" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>
+                <ellipse cx="53.5" cy="41" rx="2.6" ry="5" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>
+                <path d="M 33.5 28 L 38 20 L 42.5 28 Z" fill="${stroke}" stroke="${stroke}" stroke-width="1.2" stroke-linejoin="round"/>
+                <circle cx="38" cy="41" r="14" fill="${fill}" stroke="${stroke}" stroke-width="1.7"/>
+                <line x1="38" y1="27" x2="38" y2="35" stroke="${stroke}" stroke-width="1.3" stroke-linecap="round" opacity="0.45"/>
               </g>
             `;
           }
@@ -2724,10 +2723,19 @@
         let headZone = "";
         if (!opts.isAxis) {
           if (channelId === "face.yaw") {
-            const x = 38 + clampVal(val / 60, -1, 1) * 24;
-            headZone = op === ">="
-              ? `<rect x="${x.toFixed(1)}" y="10" width="${Math.max(0, 66 - x).toFixed(1)}" height="56" rx="3" fill="${bandFill}"/>`
-              : `<rect x="10" y="10" width="${Math.max(0, x - 10).toFixed(1)}" height="56" rx="3" fill="${bandFill}"/>`;
+            const degCur = -90 + clampVal(val, -60, 60);
+            const degLo = -90 + clampVal(loVal, -60, 60);
+            const degHi = -90 + clampVal(hiVal, -60, 60);
+            const screenBar = `<line x1="16" y1="8" x2="60" y2="8" stroke="rgba(17,17,20,0.34)" stroke-width="2.2" stroke-linecap="round"/>`;
+            let zone = "";
+            if (op === ">=") zone = `<path d="${wedgePath(38, 41, 29, degCur, -30)}" fill="${bandFill}"/>`;
+            else if (op === "<=") zone = `<path d="${wedgePath(38, 41, 29, -150, degCur)}" fill="${bandFill}"/>`;
+            else if (op === "between") zone = `<path d="${wedgePath(38, 41, 29, degLo, degHi)}" fill="${bandFill}"/>`;
+            else if (op === "outside") {
+              zone = `<path d="${wedgePath(38, 41, 29, -150, degLo)}" fill="${bandFill}"/>` +
+                     `<path d="${wedgePath(38, 41, 29, degHi, -30)}" fill="${bandFill}"/>`;
+            }
+            headZone = screenBar + zone;
           } else if (channelId === "face.pitch") {
             const y = 38 - clampVal(val / 45, -1, 1) * 24;
             headZone = op === ">="
@@ -3264,6 +3272,22 @@
             </div>
           ` : ""}
         </div>
+
+        <div class="insp-section">
+          <span class="insp-label">振動フィードバック（グローブ）</span>
+          <select id="d-haptic">
+            <option value="" ${!rule.haptic ? "selected" : ""}>なし</option>
+            <option value="right" ${rule.haptic === "right" ? "selected" : ""}>右手</option>
+            <option value="left" ${rule.haptic === "left" ? "selected" : ""}>左手</option>
+            <option value="both" ${rule.haptic === "both" ? "selected" : ""}>両手</option>
+          </select>
+          ${rule.haptic ? `
+            <div class="field">
+              <label>連続振動の間隔 (ms) <span class="muted">0 = 1回のみ</span></label>
+              <input type="number" min="0" step="10" id="d-haptic-repeat" value="${rule.haptic_repeat_ms || 0}" />
+            </div>
+          ` : ""}
+        </div>
       `;
 
       pane.querySelector("#d-enabled").addEventListener("change", (e) => { rule.enabled = e.target.checked; renderActionList(false); scheduleApplyProfile(); });
@@ -3378,6 +3402,19 @@
         renderActionDetail();
       });
       pane.querySelector("#d-mode").addEventListener("change", (e) => { rule.mode = e.target.value; renderActionList(false); scheduleApplyProfile(); });
+      pane.querySelector("#d-haptic").addEventListener("change", (e) => {
+        rule.haptic = e.target.value;
+        if (!rule.haptic) rule.haptic_repeat_ms = 0;
+        renderActionDetail();
+        scheduleApplyProfile();
+      });
+      const hapRepEl = pane.querySelector("#d-haptic-repeat");
+      if (hapRepEl) {
+        hapRepEl.addEventListener("input", (e) => {
+          rule.haptic_repeat_ms = Math.max(0, Number(e.target.value) || 0);
+          scheduleApplyProfile();
+        });
+      }
       const tapEl = pane.querySelector("#d-tap");
       if (tapEl) tapEl.addEventListener("input", (e) => { rule.tap_ms = Number(e.target.value) || 80; scheduleApplyProfile(); });
       const cdEl = pane.querySelector("#d-cd");
