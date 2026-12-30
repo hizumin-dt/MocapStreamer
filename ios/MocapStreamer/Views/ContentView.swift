@@ -1,15 +1,16 @@
 import SwiftUI
 import UIKit
 
-// Monochrome Liquid Glass palette matching pc_receiver/web_ui/index.html
+// Dark monochrome Liquid Glass palette (OLED-friendly for camera capture)
 private enum GlassPalette {
-    static let bgTop = Color(red: 0.980, green: 0.984, blue: 0.988)      // #fafbfc
-    static let bgMid = Color(red: 0.945, green: 0.949, blue: 0.961)      // #f1f2f5
-    static let bgBot = Color(red: 0.965, green: 0.969, blue: 0.976)      // #f6f7f9
-    static let ink = Color(red: 0.067, green: 0.067, blue: 0.078)        // #111114
-    static let inkSecondary = Color(red: 0.290, green: 0.290, blue: 0.322) // #4a4a52
-    static let inkMuted = Color(red: 0.494, green: 0.494, blue: 0.533)   // #7e7e88
-    static let edge = Color.black.opacity(0.08)
+    static let bgTop = Color(red: 0.039, green: 0.043, blue: 0.051)      // #0a0b0d
+    static let bgMid = Color(red: 0.020, green: 0.022, blue: 0.027)      // #050607
+    static let bgBot = Color(red: 0.051, green: 0.055, blue: 0.067)      // #0d0e11
+    static let ink = Color(white: 0.96)                                  // primary white
+    static let inkSecondary = Color(white: 0.72)
+    static let inkMuted = Color(white: 0.52)
+    static let edge = Color.white.opacity(0.14)
+    static let edgeSoft = Color.white.opacity(0.08)
     static let stopRedTop = Color(red: 0.937, green: 0.267, blue: 0.267) // #ef4444
     static let stopRedBot = Color(red: 0.863, green: 0.149, blue: 0.149) // #dc2626
 }
@@ -24,19 +25,21 @@ private struct LiquidGlassCardModifier: ViewModifier {
                     .fill(.ultraThinMaterial)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Color.white.opacity(0.56))
+                            .fill(Color.black.opacity(0.46))
                     )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.92), lineWidth: 1)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.24), Color.white.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
+                    )
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(GlassPalette.edge, lineWidth: 0.6)
-            )
-            .shadow(color: Color.black.opacity(0.055), radius: 14, x: 0, y: 6)
-            .shadow(color: Color.black.opacity(0.025), radius: 3, x: 0, y: 1)
+            .shadow(color: Color.black.opacity(0.45), radius: 14, x: 0, y: 6)
     }
 }
 
@@ -73,7 +76,7 @@ struct ContentView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
-        .preferredColorScheme(.light)
+        .preferredColorScheme(.dark)
         .onAppear {
             tracker.startCamera()
         }
@@ -88,7 +91,7 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) {
             SettingsSheet(config: $tracker.config)
                 .presentationDetents([.medium, .large])
-                .preferredColorScheme(.light)
+                .preferredColorScheme(.dark)
         }
     }
 
@@ -105,7 +108,7 @@ struct ContentView: View {
             Circle()
                 .fill(
                     RadialGradient(
-                        colors: [Color.white.opacity(0.95), Color(white: 0.89).opacity(0.45), .clear],
+                        colors: [Color.white.opacity(0.10), Color.white.opacity(0.03), .clear],
                         center: .center,
                         startRadius: 10,
                         endRadius: 210
@@ -117,7 +120,7 @@ struct ContentView: View {
             Circle()
                 .fill(
                     RadialGradient(
-                        colors: [Color(white: 0.84).opacity(0.45), .clear],
+                        colors: [Color.white.opacity(0.07), .clear],
                         center: .center,
                         startRadius: 10,
                         endRadius: 200
@@ -129,7 +132,7 @@ struct ContentView: View {
             Circle()
                 .fill(
                     RadialGradient(
-                        colors: [Color.white.opacity(0.90), Color(white: 0.87).opacity(0.35), .clear],
+                        colors: [Color.white.opacity(0.08), Color.white.opacity(0.02), .clear],
                         center: .center,
                         startRadius: 10,
                         endRadius: 220
@@ -237,8 +240,8 @@ struct ContentView: View {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .strokeBorder(
                             tracker.networkStats.isStreaming
-                                ? GlassPalette.ink.opacity(0.42)
-                                : Color.white.opacity(0.92),
+                                ? Color.white.opacity(0.55)
+                                : Color.white.opacity(0.18),
                             lineWidth: 1.5
                         )
                 )
@@ -279,8 +282,8 @@ struct ContentView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().fill(Color.white.opacity(0.52)).allowsHitTesting(false))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.88), lineWidth: 0.8))
+                        .overlay(Capsule().fill(Color.black.opacity(0.42)).allowsHitTesting(false))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
 
                     Spacer()
 
@@ -293,8 +296,8 @@ struct ContentView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().fill(Color.white.opacity(0.55)).allowsHitTesting(false))
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: 0.8))
+                            .overlay(Capsule().fill(Color.black.opacity(0.42)).allowsHitTesting(false))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
                     }
 
                     Button {
@@ -305,8 +308,8 @@ struct ContentView: View {
                             .foregroundStyle(GlassPalette.ink)
                             .padding(8)
                             .background(.ultraThinMaterial, in: Circle())
-                            .overlay(Circle().fill(Color.white.opacity(0.55)).allowsHitTesting(false))
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 0.8))
+                            .overlay(Circle().fill(Color.black.opacity(0.42)).allowsHitTesting(false))
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
                     }
                 }
                 .padding(11)
@@ -391,10 +394,10 @@ struct ContentView: View {
     private func statusPill(text: String, on: Bool) -> some View {
         Text(text)
             .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(on ? Color.white : GlassPalette.inkMuted)
+            .foregroundStyle(on ? Color.black : GlassPalette.inkMuted)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(on ? GlassPalette.ink : GlassPalette.ink.opacity(0.06), in: Capsule())
+            .background(on ? Color.white : Color.white.opacity(0.10), in: Capsule())
     }
 
     // MARK: - UDP Connection & Calibration Controls
@@ -415,7 +418,7 @@ struct ContentView: View {
                         .foregroundStyle(GlassPalette.ink)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 9)
-                        .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(GlassPalette.edge, lineWidth: 1))
                 }
 
@@ -431,7 +434,7 @@ struct ContentView: View {
                         .frame(width: 78)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 9)
-                        .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(GlassPalette.edge, lineWidth: 1))
                 }
             }
@@ -454,12 +457,12 @@ struct ContentView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(tracker.networkStats.isStreaming ? Color.white : Color.black)
                     .background(
                         LinearGradient(
                             colors: tracker.networkStats.isStreaming
                                 ? [GlassPalette.stopRedTop, GlassPalette.stopRedBot]
-                                : [Color(red: 0.141, green: 0.141, blue: 0.161), GlassPalette.ink],
+                                : [Color.white, Color(white: 0.88)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
@@ -467,8 +470,8 @@ struct ContentView: View {
                     )
                     .shadow(
                         color: tracker.networkStats.isStreaming
-                            ? GlassPalette.stopRedBot.opacity(0.28)
-                            : Color.black.opacity(0.20),
+                            ? GlassPalette.stopRedBot.opacity(0.32)
+                            : Color.white.opacity(0.14),
                         radius: 10,
                         x: 0,
                         y: 4
@@ -486,14 +489,14 @@ struct ContentView: View {
                     }
                     .frame(width: 74)
                     .padding(.vertical, 9)
-                    .foregroundStyle(tracker.isCalibrated ? Color.white : GlassPalette.ink)
+                    .foregroundStyle(tracker.isCalibrated ? Color.black : GlassPalette.ink)
                     .background(
-                        tracker.isCalibrated ? GlassPalette.ink : Color.white.opacity(0.76),
+                        tracker.isCalibrated ? Color.white : Color.white.opacity(0.10),
                         in: Capsule()
                     )
                     .overlay(
                         Capsule()
-                            .strokeBorder(tracker.isCalibrated ? GlassPalette.ink : GlassPalette.edge, lineWidth: 1)
+                            .strokeBorder(tracker.isCalibrated ? Color.white : GlassPalette.edge, lineWidth: 1)
                     )
                 }
                 .contextMenu {
