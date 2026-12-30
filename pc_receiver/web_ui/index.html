@@ -1865,6 +1865,9 @@
               <p>現在のモードに紐づく設定ファイル一覧</p>
             </div>
             <div class="row">
+              <input type="file" id="inp-import-json" accept=".json,application/json" class="hidden" />
+              <button class="btn-subtle sm" id="btn-import-profile">インポート</button>
+              <button class="btn-subtle sm" id="btn-export-profile">エクスポート</button>
               <button class="btn-subtle sm" id="btn-new-profile">新規作成</button>
               <button class="btn-primary sm" id="btn-save-as">別名で保存</button>
             </div>
@@ -2001,6 +2004,7 @@
       liveLatency: {},
       toggleConditions: [],
       simMode: false,
+      isDirty: false,
       capturingRuleIdx: null,
       pollTimer: null,
       lastBleSig: "",
@@ -2934,6 +2938,7 @@
 
     let syncTimer = null;
     function scheduleApplyProfile() {
+      state.isDirty = true;
       document.getElementById("sync-status").textContent = "反映中";
       clearTimeout(syncTimer);
       syncTimer = setTimeout(async () => {
@@ -2946,6 +2951,23 @@
         }
       }, 140);
     }
+
+    async function confirmDiscardIfDirty(actionLabel = "切替") {
+      if (!state.isDirty) return true;
+      return await openConfirmModal({
+        title: "未保存の変更があります",
+        desc: `保存していない変更が破棄されます。そのまま${actionLabel}しますか？`,
+        targetName: state.profile.name || "現在のプロファイル",
+        confirmLabel: `破棄して${actionLabel}`,
+      });
+    }
+
+    window.addEventListener("beforeunload", (e) => {
+      if (state.isDirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
 
     // -----------------------------------------------------------------------
     // Action Rules (Split View)
@@ -3618,12 +3640,14 @@
     // Profiles & Settings
     // -----------------------------------------------------------------------
     async function loadProfileById(profileId) {
+      if (!(await confirmDiscardIfDirty("切替"))) return;
       try {
         const loaded = await api("/api/profiles/load", {
           method: "POST",
           body: JSON.stringify({ profile_id: profileId }),
         });
         state.profile = loaded;
+        state.isDirty = false;
         state.selectedActionIdx = 0;
         state.selectedAxisIdx = 0;
         document.getElementById("profile-name-input").value = loaded.name || "";
@@ -3654,6 +3678,7 @@
         });
         state.profile = res.saved;
         state.profiles = res.profiles;
+        state.isDirty = false;
         document.getElementById("profile-name-input").value = state.profile.name || "";
         syncActiveProfileBanner();
         renderProfilesList();
@@ -3918,10 +3943,13 @@
     }
 
     async function switchAppMode(mode) {
+      if (mode === state.appMode) return;
+      if (!(await confirmDiscardIfDirty("切替"))) return;
       try {
         const res = await api("/api/app-mode", { method: "POST", body: JSON.stringify({ mode }) });
         state.profile = res.profile;
         state.profiles = res.profiles;
+        state.isDirty = false;
         state.selectedActionIdx = 0;
         state.selectedAxisIdx = 0;
         updateAppModeUI(res.app_mode);
@@ -4071,6 +4099,7 @@
         const res = await api("/api/profiles/save", { method: "POST", body: JSON.stringify({ profile_id: id, profile: state.profile }) });
         state.profile = res.saved;
         state.profiles = res.profiles;
+        state.isDirty = false;
         renderProfilesList();
         document.getElementById("sync-status").textContent = "保存済み";
         showToast(`保存しました (${state.profile.profile_id}.json)`);
@@ -4079,11 +4108,81 @@
 
     document.getElementById("btn-save-as").addEventListener("click", saveProfileAsPrompt);
 
-    document.getElementById("btn-new-profile").addEventListener("click", () => {
+    document.getElementById("btn-export-profile").addEventListener("click", () => {
+      const slug = (state.profile.profile_id || "profile").replace(/[^\w\-]+/g, "_");
+      const exportData = {
+        version: 2,
+        name: state.profile.name || slug,
+        action_rules: state.profile.action_rules || [],
+        axis_rules: state.profile.axis_rules || [],
+      };
+      const blob = new Blob([JSON.stringify(exportData, null, 2) + "\n"], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${slug}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`「${slug}.json」を書き出しました`);
+    });
+
+    document.getElementById("btn-import-profile").addEventListener("click", () => {
+      const inp = document.getElementById("inp-import-json");
+      inp.value = "";
+      inp.click();
+    });
+
+    document.getElementById("inp-import-json").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== "object") throw new Error("JSON形式が不正です");
+        const defaultId = file.name.replace(/\.json$/i, "").replace(/[^\w\-]+/g, "_") || "imported";
+        const resInput = await openProfileNameModal({
+          title: "JSONからインポート",
+          desc: `「${file.name}」を現在のモード（${state.appMode === "desktop" ? "デスクトップ" : "ゲーム"}）に保存します。`,
+          defaultName: parsed.name || defaultId,
+          defaultId,
+          confirmLabel: "読み込んで保存",
+        });
+        if (!resInput) return;
+        const payload = {
+          version: 2,
+          name: resInput.name,
+          action_rules: Array.isArray(parsed.action_rules) ? parsed.action_rules : [],
+          axis_rules: Array.isArray(parsed.axis_rules) ? parsed.axis_rules : [],
+        };
+        const res = await api("/api/profiles/save", {
+          method: "POST",
+          body: JSON.stringify({ profile_id: resInput.id, profile: payload }),
+        });
+        state.profile = res.saved;
+        state.profiles = res.profiles;
+        state.isDirty = false;
+        state.selectedActionIdx = 0;
+        state.selectedAxisIdx = 0;
+        document.getElementById("profile-name-input").value = state.profile.name || "";
+        document.getElementById("sync-status").textContent = "保存済み";
+        renderProfilesList();
+        renderActionList(true);
+        renderAxisList(true);
+        showToast(`「${state.profile.name}」をインポートしました`);
+      } catch (err) {
+        showToast(`インポート失敗: ${err.message}`, true);
+      }
+    });
+
+    document.getElementById("btn-new-profile").addEventListener("click", async () => {
+      if (!(await confirmDiscardIfDirty("新規作成"))) return;
       state.profile = { name: "新規プロファイル", profile_id: uid("profile"), action_rules: [], axis_rules: [], app_mode: state.appMode };
       state.selectedActionIdx = 0;
       state.selectedAxisIdx = 0;
       document.getElementById("profile-name-input").value = state.profile.name;
+      syncActiveProfileBanner();
       renderActionList(true);
       renderAxisList(true);
       scheduleApplyProfile();
@@ -4118,12 +4217,16 @@
     });
 
     document.getElementById("btn-quit").addEventListener("click", async () => {
+      const desc = state.isDirty
+        ? "未保存の変更があります。すべてのキー・マウスボタンを解放して、保存せずに終了しますか？"
+        : "すべてのキー・マウスボタンを解放してアプリを終了しますか？";
       const ok = await openConfirmModal({
-        title: "MocapStreamer を終了",
-        desc: "すべてのキー・マウスボタンを解放してアプリを終了しますか？",
+        title: state.isDirty ? "未保存の変更を破棄して終了" : "MocapStreamer を終了",
+        desc,
         confirmLabel: "終了する",
       });
       if (!ok) return;
+      state.isDirty = false;
       if (state.pollTimer) clearInterval(state.pollTimer);
       try { await api("/api/shutdown", { method: "POST", body: "{}" }); } catch (_e) {}
       document.body.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100vh;flex-direction:column;gap:8px;color:#111114;background:#f5f6f8;font-family:var(--font);"><div style="font-size:15px;font-weight:600;">終了しました</div><div style="font-size:12.5px;color:#7e7e88;">このウィンドウを閉じてください。</div></div>`;

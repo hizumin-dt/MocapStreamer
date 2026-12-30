@@ -932,6 +932,7 @@ class WindowsSendInputBackend:
 
     KEYEVENTF_EXTENDEDKEY = 0x0001
     KEYEVENTF_KEYUP = 0x0002
+    KEYEVENTF_SCANCODE = 0x0008
 
     MOUSEEVENTF_MOVE = 0x0001
     MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -982,6 +983,33 @@ class WindowsSendInputBackend:
         **{ch: ord(ch.upper()) for ch in "abcdefghijklmnopqrstuvwxyz"},
         **{d: ord(d) for d in "0123456789"},
         **{f"f{n}": 0x6F + n for n in range(1, 13)},
+    }
+
+    # Standard PS/2 Set 1 hardware scan codes for DirectInput / fullscreen 3D game compatibility
+    _SCANCODE_MAP: dict[str, int] = {
+        "esc": 0x01, "escape": 0x01,
+        "1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06,
+        "6": 0x07, "7": 0x08, "8": 0x09, "9": 0x0A, "0": 0x0B,
+        "backspace": 0x0E, "tab": 0x0F,
+        "q": 0x10, "w": 0x11, "e": 0x12, "r": 0x13, "t": 0x14,
+        "y": 0x15, "u": 0x16, "i": 0x17, "o": 0x18, "p": 0x19,
+        "enter": 0x1C, "return": 0x1C,
+        "ctrl": 0x1D, "lctrl": 0x1D, "rctrl": 0x1D,
+        "a": 0x1E, "s": 0x1F, "d": 0x20, "f": 0x21, "g": 0x22,
+        "h": 0x23, "j": 0x24, "k": 0x25, "l": 0x26,
+        "shift": 0x2A, "lshift": 0x2A,
+        "z": 0x2C, "x": 0x2D, "c": 0x2E, "v": 0x2F, "b": 0x30,
+        "n": 0x31, "m": 0x32,
+        "rshift": 0x36,
+        "alt": 0x38, "lalt": 0x38, "ralt": 0x38,
+        "space": 0x39,
+        "f1": 0x3B, "f2": 0x3C, "f3": 0x3D, "f4": 0x3E, "f5": 0x3F,
+        "f6": 0x40, "f7": 0x41, "f8": 0x42, "f9": 0x43, "f10": 0x44,
+        "home": 0x47, "up": 0x48, "pageup": 0x49,
+        "left": 0x4B, "right": 0x4D,
+        "end": 0x4F, "down": 0x50, "pagedown": 0x51,
+        "delete": 0x53,
+        "f11": 0x57, "f12": 0x58,
     }
 
     _MOUSE_BTN_EVENTS: dict[str, tuple[int, int, int]] = {
@@ -1101,8 +1129,8 @@ class WindowsSendInputBackend:
             else:
                 arr[idx].type = self.INPUT_KEYBOARD
                 arr[idx].ki = self._kbd_struct(
-                    wVk=int(item.get("vk", 0)),
-                    wScan=0,
+                    wVk=0 if (int(item.get("flags", 0)) & self.KEYEVENTF_SCANCODE) else int(item.get("vk", 0)),
+                    wScan=int(item.get("scan", 0)),
                     dwFlags=int(item.get("flags", 0)),
                     time=0,
                     dwExtraInfo=0,
@@ -1133,9 +1161,12 @@ class WindowsSendInputBackend:
             self._record("down", lower)
             return
         if lower in self._VK_MAP:
+            scan = self._SCANCODE_MAP.get(lower, 0)
             flags = self.KEYEVENTF_EXTENDEDKEY if lower in self._EXTENDED_KEYS else 0
+            if scan:
+                flags |= self.KEYEVENTF_SCANCODE
             self.pressed.add(lower)
-            self._emit({"kind": "kbd", "vk": self._VK_MAP[lower], "flags": flags})
+            self._emit({"kind": "kbd", "vk": self._VK_MAP[lower], "scan": scan, "flags": flags})
             self._record("down", lower)
             return
         raise ValueError(f"Unsupported output key/button: {code!r}")
@@ -1150,8 +1181,11 @@ class WindowsSendInputBackend:
             self._emit({"kind": "mouse", "flags": up_flag, "data": data})
             self._record("up", lower)
         elif lower in self._VK_MAP:
+            scan = self._SCANCODE_MAP.get(lower, 0)
             flags = self.KEYEVENTF_KEYUP | (self.KEYEVENTF_EXTENDEDKEY if lower in self._EXTENDED_KEYS else 0)
-            self._emit({"kind": "kbd", "vk": self._VK_MAP[lower], "flags": flags})
+            if scan:
+                flags |= self.KEYEVENTF_SCANCODE
+            self._emit({"kind": "kbd", "vk": self._VK_MAP[lower], "scan": scan, "flags": flags})
             self._record("up", lower)
 
     def move_mouse(self, dx: int, dy: int) -> None:

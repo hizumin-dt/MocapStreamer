@@ -152,6 +152,9 @@
   - `mapper_app.py` の `delete_profile_by_id()` が旧配置（`profiles/mapper/<id>.json`、例: `fps_glove_led.json`）を削除できなかった不具合を `_resolve_profile_path()` 利用へ修正し、`mode_toggle.json` をプロファイル一覧・削除対象から除外。
   - **Windows 対応**: `mapper_engine.py` に標準 `ctypes` のみで動作する `WindowsSendInputBackend` と `create_native_input_backend()`（Linux: `/dev/uinput`、Windows: `SendInput` 自動切替）を追加し、ダブルクリック起動用の `pc_receiver/start_windows.bat` を同梱。
   - `終了` 確認も含め、Web UI からブラウザ標準の `confirm()` / `prompt()` / `alert()` をすべて廃止し、カスタム Liquid Glass モーダルへ統一。
+  - **A案（使い勝手向上）**: `last_session.json` による前回モード／プロファイル自動復元、未保存変更時の離脱・切替・終了警告（カスタムモーダル＋`beforeunload`）、および `一覧` タブでの **JSON インポート／エクスポート** を追加。
+  - **B案（XIAO 内蔵フラッシュ保存）**: `xiao_glove.ino` で mbed KVStore (`/kv/mocap_glove_cal`) を使い、`o`/`OPEN`/`b`/`BENT` のキャリブレーション値を本体フラッシュへ永続化・起動時自動復元（`RESETCAL` で初期化）。
+  - **C案（Windows スキャンコード対応）**: `WindowsSendInputBackend` に PS/2 Set 1 ハードウェアスキャンコード（`KEYEVENTF_SCANCODE`）送信を追加し、フルスクリーン 3D ゲームの入力互換性を強化。
 - **2026-12-29**:
   - 緑LEDの上下並び検知用チャンネル `led.dx` / `led.dy` を追加（`mapper_engine.py`・Web UI・テスト）。
   - iOS側で2点LED上下並び時の左右ラベル反転によるフィルタ飛びを防止（`MotionTracker.swift`）。

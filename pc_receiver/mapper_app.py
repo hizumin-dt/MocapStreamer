@@ -371,6 +371,9 @@ class MapperRuntime:
             "game": DEFAULT_PROFILE_NAME,
             "desktop": "desktop_default",
         }
+        self._last_session_path = self.profiles_dir / "last_session.json"
+        if initial_profile is None:
+            self._load_last_session()
         self._active_profile_id = self._active_profile_by_mode[self._app_mode]
 
         # Custom hold gesture (arbitrary AND conditions) to toggle game <-> desktop mode
@@ -410,6 +413,36 @@ class MapperRuntime:
 
         if output_mode == "uinput":
             self.set_output_mode("uinput")
+
+    def _load_last_session(self) -> None:
+        if not self._last_session_path.exists():
+            return
+        try:
+            raw = json.loads(self._last_session_path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        mode = str(raw.get("app_mode", "")).strip().lower()
+        if mode in ("game", "desktop"):
+            self._app_mode = mode
+        by_mode = raw.get("active_profile_by_mode")
+        if isinstance(by_mode, dict):
+            for m in ("game", "desktop"):
+                val = by_mode.get(m)
+                if isinstance(val, str) and val.strip():
+                    self._active_profile_by_mode[m] = val.strip()
+
+    def _save_last_session(self) -> None:
+        payload = {
+            "app_mode": self._app_mode,
+            "active_profile_by_mode": dict(self._active_profile_by_mode),
+        }
+        try:
+            self._last_session_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
 
     def _mode_dir(self, mode: str) -> Path:
         if mode not in ("game", "desktop"):
@@ -604,6 +637,7 @@ class MapperRuntime:
                 "reason": reason,
                 "ts": round(time.time(), 3),
             }
+            self._save_last_session()
         self._wake.set()
         return {
             "app_mode": self._app_mode,
@@ -749,7 +783,7 @@ class MapperRuntime:
 
         for directory in search_dirs:
             for path in sorted(directory.glob("*.json")):
-                if path.stem == "mode_toggle" or path.stem in seen:
+                if path.stem in ("mode_toggle", "last_session") or path.stem in seen:
                     continue
                 try:
                     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -787,6 +821,7 @@ class MapperRuntime:
                 self._active_profile_id = slug
                 self._active_profile_by_mode[target_mode] = slug
                 self.engine.set_profile(profile)
+                self._save_last_session()
         self._wake.set()
         return self.get_profile_dict()
 
@@ -802,13 +837,14 @@ class MapperRuntime:
             self._active_profile_id = slug
             self._active_profile_by_mode[target_mode] = slug
             self.engine.set_profile(profile)
+            self._save_last_session()
         self._wake.set()
         return self.get_profile_dict()
 
     def delete_profile_by_id(self, profile_id: str, mode: Optional[str] = None) -> None:
         slug = sanitize_profile_slug(profile_id)
-        if slug == "mode_toggle":
-            raise ValueError("mode_toggle.json は削除できません。")
+        if slug in ("mode_toggle", "last_session"):
+            raise ValueError(f"{slug}.json は削除できません。")
         target_mode = self._app_mode if mode is None else mode.strip().lower()
         target = self._resolve_profile_path(target_mode, slug)
         if target is None or not target.exists():

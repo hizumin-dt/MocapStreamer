@@ -489,6 +489,8 @@ class TestMapperEngine(unittest.TestCase):
         self.assertEqual(len(batch), 4)
         self.assertEqual(batch[0]["kind"], "kbd")
         self.assertEqual(batch[0]["vk"], ord("W"))
+        self.assertEqual(batch[0]["scan"], 0x11)
+        self.assertTrue(batch[0]["flags"] & WindowsSendInputBackend.KEYEVENTF_SCANCODE)
         self.assertEqual(batch[1]["flags"], WindowsSendInputBackend.MOUSEEVENTF_LEFTDOWN)
         self.assertEqual(batch[2]["dx"], 12)
         self.assertEqual(batch[2]["dy"], -5)
@@ -813,6 +815,45 @@ class TestMapperAppIntegration(unittest.TestCase):
                 rt2.step_once(now=t0 + 0.7)
                 rt2.step_once(now=t0 + 1.2)
                 self.assertEqual(rt2.get_state_dict()["app_mode"], "desktop")
+            finally:
+                rt2.stop()
+
+    def test_last_session_auto_restore_and_internal_json_exclusion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profiles_dir = Path(tmp)
+            rt1 = MapperRuntime(
+                iphone_port=0,
+                glove_port=0,
+                profiles_dir=profiles_dir,
+                output_mode="dry-run",
+                enable_ble=False,
+            )
+            try:
+                rt1.save_profile_as("game_a", {"name": "Game A", "action_rules": [], "axis_rules": []}, mode="game")
+                rt1.save_profile_as("game_b", {"name": "Game B", "action_rules": [], "axis_rules": []}, mode="game")
+                rt1.save_profile_as("desk_x", {"name": "Desk X", "action_rules": [], "axis_rules": []}, mode="desktop")
+                rt1.set_app_mode("desktop", reason="manual")
+                rt1.load_profile_by_id("desk_x", mode="desktop")
+                self.assertTrue((profiles_dir / "last_session.json").exists())
+                # Internal state JSON files must never appear in profile lists
+                ids = {p["id"] for p in rt1.list_profiles("game")}
+                self.assertNotIn("last_session", ids)
+                self.assertNotIn("mode_toggle", ids)
+            finally:
+                rt1.stop()
+
+            # Restarting with no explicit profile restores last app_mode and active profile
+            rt2 = MapperRuntime(
+                iphone_port=0,
+                glove_port=0,
+                profiles_dir=profiles_dir,
+                output_mode="dry-run",
+                enable_ble=False,
+            )
+            try:
+                st = rt2.get_state_dict()
+                self.assertEqual(st["app_mode"], "desktop")
+                self.assertEqual(st["active_profile_id"], "desk_x")
             finally:
                 rt2.stop()
 

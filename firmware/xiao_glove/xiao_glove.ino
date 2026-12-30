@@ -27,6 +27,15 @@
 #include <Arduino.h>
 #include <ArduinoBLE.h>
 
+// Persist finger calibration (calOpen/calBent) across reboots via mbed KVStore flash
+#define ENABLE_FLASH_CAL true
+#if ENABLE_FLASH_CAL && defined(ARDUINO_ARCH_MBED)
+  #include "kvstore_global_api.h"
+  #define HAS_MBED_KVSTORE 1
+#else
+  #define HAS_MBED_KVSTORE 0
+#endif
+
 // Set to false only if compiling without the "Seeed Arduino LSM6DS3" library
 #define ENABLE_ONBOARD_IMU true
 #if ENABLE_ONBOARD_IMU
@@ -279,6 +288,62 @@ static void sampleSensors() {
 // ============================================================================
 // Serial command handling
 // ============================================================================
+static const float    CAL_DEFAULT_OPEN[NUM_FINGERS] = { 399.0f, 423.0f, 380.0f, 385.0f, 356.0f };
+static const float    CAL_DEFAULT_BENT[NUM_FINGERS] = { 385.0f, 396.0f, 362.0f, 372.0f, 333.0f };
+static const uint32_t CAL_FLASH_MAGIC               = 0x4D474331UL; // "MGC1"
+static const char*    CAL_FLASH_KEY                 = "/kv/mocap_glove_cal";
+
+struct FlashCalibrationRecord {
+  uint32_t magic;
+  float    open[NUM_FINGERS];
+  float    bent[NUM_FINGERS];
+};
+
+static bool loadCalibrationFromFlash() {
+#if HAS_MBED_KVSTORE
+  FlashCalibrationRecord rec;
+  size_t actualSize = 0;
+  int rc = kv_get(CAL_FLASH_KEY, &rec, sizeof(rec), &actualSize);
+  if (rc == 0 && actualSize == sizeof(rec) && rec.magic == CAL_FLASH_MAGIC) {
+    for (uint8_t i = 0; i < NUM_FINGERS; ++i) {
+      calOpen[i] = rec.open[i];
+      calBent[i] = rec.bent[i];
+    }
+    return true;
+  }
+#endif
+  return false;
+}
+
+static void saveCalibrationToFlash() {
+#if HAS_MBED_KVSTORE
+  FlashCalibrationRecord rec;
+  rec.magic = CAL_FLASH_MAGIC;
+  for (uint8_t i = 0; i < NUM_FINGERS; ++i) {
+    rec.open[i] = calOpen[i];
+    rec.bent[i] = calBent[i];
+  }
+  int rc = kv_set(CAL_FLASH_KEY, &rec, sizeof(rec), 0);
+  if (rc == 0) {
+    Serial.println("{\"event\":\"cal_saved\",\"storage\":\"flash\"}");
+  } else {
+    Serial.print("{\"event\":\"cal_save_error\",\"rc\":");
+    Serial.print(rc);
+    Serial.println('}');
+  }
+#endif
+}
+
+static void resetCalibrationToDefault() {
+  for (uint8_t i = 0; i < NUM_FINGERS; ++i) {
+    calOpen[i] = CAL_DEFAULT_OPEN[i];
+    calBent[i] = CAL_DEFAULT_BENT[i];
+  }
+#if HAS_MBED_KVSTORE
+  kv_remove(CAL_FLASH_KEY);
+#endif
+}
+
 static void printCalibration() {
   Serial.print("{\"event\":\"cal\",\"side\":\"");
   Serial.print(HAND_SIDE);
@@ -297,8 +362,9 @@ static void printCalibration() {
 
 static void printHelp() {
   Serial.println("# Commands:");
-  Serial.println("#   o / OPEN [0..4]   - save all (or one) finger as OPEN (0.0)");
-  Serial.println("#   b / BENT [0..4]   - save all (or one) finger as BENT (1.0)");
+  Serial.println("#   o / OPEN [0..4]   - save all (or one) finger as OPEN (0.0) & store in flash");
+  Serial.println("#   b / BENT [0..4]   - save all (or one) finger as BENT (1.0) & store in flash");
+  Serial.println("#   RESETCAL          - clear saved flash calibration and restore defaults");
   Serial.println("#   a / AUTO          - toggle per-finger auto-calibration");
   Serial.println("#   p / PRINT         - print calibration values");
   Serial.println("#   t / TRIG          - toggle index-finger shot trigger");
@@ -323,6 +389,7 @@ static void handleCommand(const char* line) {
     for (uint8_t i = 0; i < NUM_FINGERS; ++i) {
       calOpen[i] = filteredRaw[i];
     }
+    saveCalibrationToFlash();
     printCalibration();
     return;
   }
@@ -331,6 +398,7 @@ static void handleCommand(const char* line) {
     int idx = atoi(line + 2);
     if (idx >= 0 && idx < NUM_FINGERS) {
       calOpen[idx] = filteredRaw[idx];
+      saveCalibrationToFlash();
       printCalibration();
       return;
     }
@@ -340,6 +408,7 @@ static void handleCommand(const char* line) {
     int idx = atoi(line + 5);
     if (idx >= 0 && idx < NUM_FINGERS) {
       calOpen[idx] = filteredRaw[idx];
+      saveCalibrationToFlash();
       printCalibration();
       return;
     }
@@ -349,6 +418,7 @@ static void handleCommand(const char* line) {
     for (uint8_t i = 0; i < NUM_FINGERS; ++i) {
       calBent[i] = filteredRaw[i];
     }
+    saveCalibrationToFlash();
     printCalibration();
     return;
   }
@@ -357,6 +427,7 @@ static void handleCommand(const char* line) {
     int idx = atoi(line + 2);
     if (idx >= 0 && idx < NUM_FINGERS) {
       calBent[idx] = filteredRaw[idx];
+      saveCalibrationToFlash();
       printCalibration();
       return;
     }
@@ -366,9 +437,17 @@ static void handleCommand(const char* line) {
     int idx = atoi(line + 5);
     if (idx >= 0 && idx < NUM_FINGERS) {
       calBent[idx] = filteredRaw[idx];
+      saveCalibrationToFlash();
       printCalibration();
       return;
     }
+  }
+
+  if (strcasecmp(line, "RESETCAL") == 0) {
+    resetCalibrationToDefault();
+    Serial.println("{\"event\":\"cal_reset\"}");
+    printCalibration();
+    return;
   }
 
   if (strcasecmp(line, "a") == 0 || strcasecmp(line, "AUTO") == 0) {
@@ -664,6 +743,9 @@ void setup() {
   Serial.print("{\"event\":\"boot\",\"side\":\"");
   Serial.print(HAND_SIDE);
   Serial.println("\",\"pins\":\"A0-A4,AIN1=D6,AIN2=D7\"}");
+  if (loadCalibrationFromFlash()) {
+    Serial.println("{\"event\":\"cal_loaded\",\"storage\":\"flash\"}");
+  }
   printCalibration();
 
   initImu();
