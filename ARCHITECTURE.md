@@ -156,6 +156,7 @@
   - **B案（XIAO 内蔵フラッシュ保存）**: `xiao_glove.ino` で mbed KVStore (`/kv/mocap_glove_cal`) を使い、`o`/`OPEN`/`b`/`BENT` のキャリブレーション値を本体フラッシュへ永続化・起動時自動復元（`RESETCAL` で初期化）。
   - **C案（Windows スキャンコード対応）**: `WindowsSendInputBackend` に PS/2 Set 1 ハードウェアスキャンコード（`KEYEVENTF_SCANCODE`）送信を追加し、フルスクリーン 3D ゲームの入力互換性を強化。
   - **iOS UI 統一**: `ContentView.swift` / `CameraPreviewView.swift` を OLED 向けの **黒ベース・モノクロ Liquid Glass**（`preferredColorScheme(.dark)`・絵文字不使用・白開始/赤停止ボタン・モノクロ高コントラストオーバーレイ）へ刷新し、2点LED検出時に `X差 / Y差 (%)` を iPhone 上へ表示。
+  - Web UI 条件カードの `>=` / `<=` / `範囲内` / `範囲外` を視覚化：プルダウンを `以上 (>=)` / `以下 (<=)` に変更し、**スライダー上で ON になる範囲を黒塗り**、さらに **SVG アニメーション小窓内に ON 範囲（扇形・帯・円内外）を直接網掛け表示**（テキストバッジは廃止）。
 - **2026-12-29**:
   - 緑LEDの上下並び検知用チャンネル `led.dx` / `led.dy` を追加（`mapper_engine.py`・Web UI・テスト）。
   - iOS側で2点LED上下並び時の左右ラベル反転によるフィルタ飛びを防止（`MotionTracker.swift`）。

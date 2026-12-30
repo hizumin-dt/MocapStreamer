@@ -886,9 +886,20 @@
       font-size: 12px;
     }
     .cond-top select[data-role="op"] {
-      width: 70px;
+      width: 96px;
       padding: 5px 6px;
       font-size: 12px;
+    }
+    .cond-zone-badge {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #111114;
+      background: rgba(17, 17, 20, 0.065);
+      border: 1px solid rgba(17, 17, 20, 0.09);
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      font-family: var(--mono);
     }
     .cond-slider-row {
       display: flex;
@@ -2373,41 +2384,97 @@
       const ghostStroke = "rgba(17,17,20,0.26)";
       const mainStroke = "#111114";
       const guideStroke = "rgba(17,17,20,0.12)";
-      const bandFill = "rgba(17,17,20,0.07)";
+      const bandFill = "rgba(17,17,20,0.14)";
+      const loVal = (op === "between" || op === "outside") && vmax != null ? Math.min(val, vmax) : val;
+      const hiVal = (op === "between" || op === "outside") && vmax != null ? Math.max(val, vmax) : val;
+      const wedgePath = (cx, cy, r, degStart, degEnd) => {
+        const s = degStart * Math.PI / 180;
+        const e = degEnd * Math.PI / 180;
+        const x1 = cx + Math.cos(s) * r;
+        const y1 = cy + Math.sin(s) * r;
+        const x2 = cx + Math.cos(e) * r;
+        const y2 = cy + Math.sin(e) * r;
+        const large = Math.abs(degEnd - degStart) > 180 ? 1 : 0;
+        const sweep = degEnd >= degStart ? 1 : 0;
+        return `M ${cx.toFixed(1)} ${cy.toFixed(1)} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${large} ${sweep} ${x2.toFixed(1)} ${y2.toFixed(1)} Z`;
+      };
 
-      // 1. Single finger (articulated side profile, horizontal at 0%)
+      // 1. Single finger (articulated side profile, horizontal at 0%, shaded ON wedge)
       if (/\.(thumb|index|middle|ring|pinky)$/.test(channelId)) {
         const isLeft = channelId.startsWith("glove.left.");
         const isThumb = channelId.endsWith(".thumb");
         const mirror = isLeft ? ' transform="translate(76,0) scale(-1,1)"' : "";
         const horizY = isThumb ? 26 : 24;
+        const maxDeg = isThumb ? 82 : 95;
+        const toDeg = (v) => clampVal(v, 0, 1) * maxDeg;
+        let zone = "";
+        if (!opts.isAxis) {
+          if (op === ">=") zone = `<path d="${wedgePath(25, horizY, 39, toDeg(val), maxDeg)}" fill="${bandFill}"/>`;
+          else if (op === "<=") zone = `<path d="${wedgePath(25, horizY, 39, 0, toDeg(val))}" fill="${bandFill}"/>`;
+          else if (op === "between") zone = `<path d="${wedgePath(25, horizY, 39, toDeg(loVal), toDeg(hiVal))}" fill="${bandFill}"/>`;
+          else if (op === "outside") {
+            zone = `<path d="${wedgePath(25, horizY, 39, 0, toDeg(loVal))}" fill="${bandFill}"/>` +
+                   `<path d="${wedgePath(25, horizY, 39, toDeg(hiVal), maxDeg)}" fill="${bandFill}"/>`;
+          }
+        }
         const refLine = `<line x1="25" y1="${horizY}" x2="66" y2="${horizY}" stroke="${guideStroke}" stroke-width="1" stroke-dasharray="2 3"/>`;
-        const refArc = `<path d="M 63 ${horizY} A 38 38 0 0 1 28 58" fill="none" stroke="${guideStroke}" stroke-width="1" stroke-dasharray="2 3"/>`;
+        const refArc = `<path d="M 64 ${horizY} A 39 39 0 0 1 25 ${horizY + 39}" fill="none" stroke="${guideStroke}" stroke-width="1" stroke-dasharray="2 3"/>`;
         const palm = `<path d="M 7 ${horizY - 4} L 24 ${horizY - 4} Q 27 ${horizY} 24 ${horizY + 9} L 7 ${horizY + 11} Z" fill="rgba(17,17,20,0.08)" stroke="rgba(17,17,20,0.3)" stroke-width="1.2" stroke-linejoin="round"/>`;
         const ghost = liveOk ? drawArticulatedFinger(liveVal, isThumb, ghostStroke, 3.2, "2 2") : "";
         const main = drawArticulatedFinger(val, isThumb, mainStroke, 3.2);
-        return `<g${mirror}>${refLine}${refArc}${palm}${ghost}${main}</g>`;
+        return `<g${mirror}>${zone}${refLine}${refArc}${palm}${ghost}${main}</g>`;
       }
 
-      // 2. Whole-hand fist / open
+      // 2. Whole-hand fist / open (with side ON-zone gauge)
       if (channelId.endsWith(".fist") || channelId.endsWith(".open")) {
         const isOpen = channelId.endsWith(".open");
         const isLeft = channelId.startsWith("glove.left.");
         const mirror = isLeft ? ' transform="translate(76,0) scale(-1,1)"' : "";
         const toCurl = (v) => isOpen ? (1 - clampVal(v, 0, 1)) : clampVal(v, 0, 1);
-        const palm = `<rect x="24" y="42" width="30" height="22" rx="8" fill="rgba(17,17,20,0.07)" stroke="rgba(17,17,20,0.28)" stroke-width="1.3"/>`;
+        let gauge = "";
+        if (!opts.isAxis) {
+          const gy = 14, gh = 48;
+          const py = (v) => gy + (1 - clampVal(v, 0, 1)) * gh;
+          let fillRect = "";
+          if (op === ">=") fillRect = `<rect x="65" y="${gy}" width="5" height="${Math.max(1, py(val) - gy).toFixed(1)}" rx="2.5" fill="${mainStroke}"/>`;
+          else if (op === "<=") fillRect = `<rect x="65" y="${py(val).toFixed(1)}" width="5" height="${Math.max(1, gy + gh - py(val)).toFixed(1)}" rx="2.5" fill="${mainStroke}"/>`;
+          else if (op === "between") fillRect = `<rect x="65" y="${py(hiVal).toFixed(1)}" width="5" height="${Math.max(1, py(loVal) - py(hiVal)).toFixed(1)}" rx="2.5" fill="${mainStroke}"/>`;
+          else if (op === "outside") {
+            fillRect = `<rect x="65" y="${gy}" width="5" height="${Math.max(1, py(hiVal) - gy).toFixed(1)}" rx="2.5" fill="${mainStroke}"/>` +
+                       `<rect x="65" y="${py(loVal).toFixed(1)}" width="5" height="${Math.max(1, gy + gh - py(loVal)).toFixed(1)}" rx="2.5" fill="${mainStroke}"/>`;
+          }
+          gauge = `<rect x="65" y="${gy}" width="5" height="${gh}" rx="2.5" fill="rgba(17,17,20,0.09)"/>${fillRect}`;
+        }
+        const palm = `<rect x="20" y="42" width="30" height="22" rx="8" fill="rgba(17,17,20,0.07)" stroke="rgba(17,17,20,0.28)" stroke-width="1.3"/>`;
         const ghost = liveOk ? drawFiveFingerHand(toCurl(liveVal), ghostStroke, 2.8, "2 2") : "";
         const main = drawFiveFingerHand(toCurl(val), mainStroke, 2.8);
-        return `<g${mirror}>${palm}${ghost}${main}</g>`;
+        return `<g${mirror}>${palm}${ghost}${main}</g>${gauge}`;
       }
 
-      // 3. Dual LED X-diff (vertical alignment)
+      // 3. Dual LED X-diff (vertical alignment: shade active corridor!)
       if (channelId === "led.dx") {
         const dx = clampVal(val, 0, 1);
         const halfPx = dx * 22;
         const x1 = 38 - halfPx;
         const x2 = 38 + halfPx;
-        const band = `<rect x="${(38 - halfPx).toFixed(1)}" y="11" width="${Math.max(2, halfPx * 2).toFixed(1)}" height="54" rx="2" fill="${bandFill}"/>`;
+        let band = "";
+        if (op === ">=") {
+          band = `<rect x="11" y="11" width="${Math.max(0, x1 - 11).toFixed(1)}" height="54" fill="${bandFill}"/>` +
+                 `<rect x="${x2.toFixed(1)}" y="11" width="${Math.max(0, 65 - x2).toFixed(1)}" height="54" fill="${bandFill}"/>`;
+        } else if (op === "between") {
+          const loH = clampVal(loVal, 0, 1) * 22;
+          const hiH = clampVal(hiVal, 0, 1) * 22;
+          band = `<rect x="${(38 - hiH).toFixed(1)}" y="11" width="${Math.max(1, hiH - loH).toFixed(1)}" height="54" fill="${bandFill}"/>` +
+                 `<rect x="${(38 + loH).toFixed(1)}" y="11" width="${Math.max(1, hiH - loH).toFixed(1)}" height="54" fill="${bandFill}"/>`;
+        } else if (op === "outside") {
+          const loH = clampVal(loVal, 0, 1) * 22;
+          const hiH = clampVal(hiVal, 0, 1) * 22;
+          band = `<rect x="${(38 - loH).toFixed(1)}" y="11" width="${Math.max(1, loH * 2).toFixed(1)}" height="54" fill="${bandFill}"/>` +
+                 `<rect x="11" y="11" width="${Math.max(0, 38 - hiH - 11).toFixed(1)}" height="54" fill="${bandFill}"/>` +
+                 `<rect x="${(38 + hiH).toFixed(1)}" y="11" width="${Math.max(0, 65 - (38 + hiH)).toFixed(1)}" height="54" fill="${bandFill}"/>`;
+        } else {
+          band = `<rect x="${x1.toFixed(1)}" y="11" width="${Math.max(2, halfPx * 2).toFixed(1)}" height="54" rx="2" fill="${bandFill}"/>`;
+        }
         let ghost = "";
         if (liveOk) {
           const lh = clampVal(liveVal, 0, 1) * 22;
@@ -2427,13 +2494,30 @@
         `;
       }
 
-      // 4. Dual LED Y-diff (horizontal alignment)
+      // 4. Dual LED Y-diff (horizontal alignment: shade active corridor!)
       if (channelId === "led.dy") {
         const dy = clampVal(val, 0, 1);
         const halfPx = dy * 22;
         const y1 = 38 - halfPx;
         const y2 = 38 + halfPx;
-        const band = `<rect x="11" y="${(38 - halfPx).toFixed(1)}" width="54" height="${Math.max(2, halfPx * 2).toFixed(1)}" rx="2" fill="${bandFill}"/>`;
+        let band = "";
+        if (op === ">=") {
+          band = `<rect x="11" y="11" width="54" height="${Math.max(0, y1 - 11).toFixed(1)}" fill="${bandFill}"/>` +
+                 `<rect x="11" y="${y2.toFixed(1)}" width="54" height="${Math.max(0, 65 - y2).toFixed(1)}" fill="${bandFill}"/>`;
+        } else if (op === "between") {
+          const loH = clampVal(loVal, 0, 1) * 22;
+          const hiH = clampVal(hiVal, 0, 1) * 22;
+          band = `<rect x="11" y="${(38 - hiH).toFixed(1)}" width="54" height="${Math.max(1, hiH - loH).toFixed(1)}" fill="${bandFill}"/>` +
+                 `<rect x="11" y="${(38 + loH).toFixed(1)}" width="54" height="${Math.max(1, hiH - loH).toFixed(1)}" fill="${bandFill}"/>`;
+        } else if (op === "outside") {
+          const loH = clampVal(loVal, 0, 1) * 22;
+          const hiH = clampVal(hiVal, 0, 1) * 22;
+          band = `<rect x="11" y="${(38 - loH).toFixed(1)}" width="54" height="${Math.max(1, loH * 2).toFixed(1)}" fill="${bandFill}"/>` +
+                 `<rect x="11" y="11" width="54" height="${Math.max(0, 38 - hiH - 11).toFixed(1)}" fill="${bandFill}"/>` +
+                 `<rect x="11" y="${(38 + hiH).toFixed(1)}" width="54" height="${Math.max(0, 65 - (38 + hiH)).toFixed(1)}" fill="${bandFill}"/>`;
+        } else {
+          band = `<rect x="11" y="${y1.toFixed(1)}" width="54" height="${Math.max(2, halfPx * 2).toFixed(1)}" rx="2" fill="${bandFill}"/>`;
+        }
         let ghost = "";
         if (liveOk) {
           const lh = clampVal(liveVal, 0, 1) * 22;
@@ -2453,13 +2537,19 @@
         `;
       }
 
-      // 5. Dual LED distance
+      // 5. Dual LED distance (shade inside or outside circle)
       if (channelId === "led.distance") {
         const d = clampVal(val, 0, 1);
-        const halfPx = d * 22;
+        const halfPx = Math.max(3, d * 22);
         const x1 = 38 - halfPx;
         const x2 = 38 + halfPx;
-        const ring = `<circle cx="38" cy="38" r="${Math.max(3, halfPx).toFixed(1)}" fill="${bandFill}" stroke="${guideStroke}" stroke-dasharray="2 2"/>`;
+        let ring = "";
+        if (op === ">=") {
+          ring = `<path fill-rule="evenodd" d="M 10 10 H 66 V 66 H 10 Z M 38 ${38 - halfPx} A ${halfPx} ${halfPx} 0 1 0 38 ${38 + halfPx} A ${halfPx} ${halfPx} 0 1 0 38 ${38 - halfPx} Z" fill="${bandFill}"/>` +
+                 `<circle cx="38" cy="38" r="${halfPx.toFixed(1)}" fill="none" stroke="${guideStroke}" stroke-dasharray="2 2"/>`;
+        } else {
+          ring = `<circle cx="38" cy="38" r="${halfPx.toFixed(1)}" fill="${bandFill}" stroke="${guideStroke}" stroke-dasharray="2 2"/>`;
+        }
         let ghost = "";
         if (liveOk) {
           const lh = clampVal(liveVal, 0, 1) * 22;
@@ -2490,12 +2580,20 @@
           zone = isX
             ? `<rect x="${pLo.toFixed(1)}" y="11" width="${Math.max(1, pHi - pLo).toFixed(1)}" height="54" fill="${bandFill}"/>`
             : `<rect x="11" y="${pLo.toFixed(1)}" width="54" height="${Math.max(1, pHi - pLo).toFixed(1)}" fill="${bandFill}"/>`;
-        } else if ((op === "between" || op === "outside") && vmax != null) {
-          const pLo = toPos(Math.min(val, vmax));
-          const pHi = toPos(Math.max(val, vmax));
+        } else if (op === "between" && vmax != null) {
+          const pLo = toPos(loVal);
+          const pHi = toPos(hiVal);
           zone = isX
             ? `<rect x="${pLo.toFixed(1)}" y="11" width="${Math.max(1, pHi - pLo).toFixed(1)}" height="54" fill="${bandFill}"/>`
             : `<rect x="11" y="${pLo.toFixed(1)}" width="54" height="${Math.max(1, pHi - pLo).toFixed(1)}" fill="${bandFill}"/>`;
+        } else if (op === "outside" && vmax != null) {
+          const pLo = toPos(loVal);
+          const pHi = toPos(hiVal);
+          zone = isX
+            ? `<rect x="11" y="11" width="${Math.max(0, pLo - 11).toFixed(1)}" height="54" fill="${bandFill}"/>` +
+              `<rect x="${pHi.toFixed(1)}" y="11" width="${Math.max(0, 65 - pHi).toFixed(1)}" height="54" fill="${bandFill}"/>`
+            : `<rect x="11" y="11" width="54" height="${Math.max(0, pLo - 11).toFixed(1)}" fill="${bandFill}"/>` +
+              `<rect x="11" y="${pHi.toFixed(1)}" width="54" height="${Math.max(0, 65 - pHi).toFixed(1)}" fill="${bandFill}"/>`;
         } else if (op === "<=") {
           zone = isX
             ? `<rect x="11" y="11" width="${Math.max(1, p - 11).toFixed(1)}" height="54" fill="${bandFill}"/>`
@@ -2528,9 +2626,16 @@
         `;
       }
 
-      // 7. Size (Face vs LED distance proxy)
+      // 7. Size (Face vs LED distance proxy, with ON-zone shading)
       if (channelId.endsWith(".size")) {
         const isFace = channelId.startsWith("face.");
+        const tr = 6 + clampVal(val, 0, 1) * 19;
+        let sizeZone = "";
+        if (!opts.isAxis) {
+          sizeZone = op === ">="
+            ? `<path fill-rule="evenodd" d="M 10 10 H 66 V 66 H 10 Z M 38 ${38 - tr} A ${tr} ${tr} 0 1 0 38 ${38 + tr} A ${tr} ${tr} 0 1 0 38 ${38 - tr} Z" fill="${bandFill}"/>`
+            : `<circle cx="38" cy="38" r="${tr.toFixed(1)}" fill="${bandFill}"/>`;
+        }
         if (isFace) {
           const drawScaledFace = (v, stroke, fill, dash = "") => {
             const r = 6 + clampVal(v, 0, 1) * 19;
@@ -2554,7 +2659,7 @@
           const main = drawScaledFace(val, mainStroke, "rgba(255,255,255,0.72)");
           return `
             <rect x="8" y="8" width="60" height="60" rx="10" fill="none" stroke="${guideStroke}" stroke-width="1.1"/>
-            ${ghost}${main}
+            ${sizeZone}${ghost}${main}
           `;
         }
         const r = 4 + clampVal(val, 0, 1) * 22;
@@ -2563,8 +2668,8 @@
           : "";
         return `
           <rect x="8" y="8" width="60" height="60" rx="10" fill="none" stroke="${guideStroke}" stroke-width="1.1"/>
-          ${ghost}
-          <circle cx="38" cy="38" r="${r.toFixed(1)}" fill="rgba(17,17,20,0.12)" stroke="${mainStroke}" stroke-width="1.8"/>
+          ${sizeZone}${ghost}
+          <circle cx="38" cy="38" r="${r.toFixed(1)}" fill="rgba(255,255,255,0.35)" stroke="${mainStroke}" stroke-width="1.8"/>
           <circle cx="38" cy="38" r="2" fill="${mainStroke}"/>
         `;
       }
@@ -2615,8 +2720,28 @@
           `;
         };
         const ghost = liveOk ? renderHead(liveVal, ghostStroke, "none", 0.9) : "";
-        const main = renderHead(val, mainStroke, "rgba(255,255,255,0.65)", 1);
+        const main = renderHead(val, mainStroke, "rgba(255,255,255,0.72)", 1);
+        let headZone = "";
+        if (!opts.isAxis) {
+          if (channelId === "face.yaw") {
+            const x = 38 + clampVal(val / 60, -1, 1) * 24;
+            headZone = op === ">="
+              ? `<rect x="${x.toFixed(1)}" y="10" width="${Math.max(0, 66 - x).toFixed(1)}" height="56" rx="3" fill="${bandFill}"/>`
+              : `<rect x="10" y="10" width="${Math.max(0, x - 10).toFixed(1)}" height="56" rx="3" fill="${bandFill}"/>`;
+          } else if (channelId === "face.pitch") {
+            const y = 38 - clampVal(val / 45, -1, 1) * 24;
+            headZone = op === ">="
+              ? `<rect x="10" y="10" width="56" height="${Math.max(0, y - 10).toFixed(1)}" rx="3" fill="${bandFill}"/>`
+              : `<rect x="10" y="${y.toFixed(1)}" width="56" height="${Math.max(0, 66 - y).toFixed(1)}" rx="3" fill="${bandFill}"/>`;
+          } else {
+            const degStart = -90 + clampVal(val, -45, 45);
+            headZone = op === ">="
+              ? `<path d="${wedgePath(38, 38, 30, degStart, -45)}" fill="${bandFill}"/>`
+              : `<path d="${wedgePath(38, 38, 30, -135, degStart)}" fill="${bandFill}"/>`;
+          }
+        }
         return `
+          ${headZone}
           <line x1="38" y1="10" x2="38" y2="66" stroke="${guideStroke}" stroke-dasharray="2 3"/>
           <line x1="10" y1="38" x2="66" y2="38" stroke="${guideStroke}" stroke-dasharray="2 3"/>
           ${ghost}${main}
@@ -2704,6 +2829,55 @@
       `;
     }
 
+    function condZoneText(cond) {
+      const v1 = formatChannelVal(cond.channel, cond.value);
+      const v2 = formatChannelVal(cond.channel, cond.value_max ?? cond.value);
+      if (cond.op === ">=") return `${v1} 以上でON`;
+      if (cond.op === "<=") return `${v1} 以下でON`;
+      if (cond.op === "between") {
+        const lo = Math.min(Number(cond.value), Number(cond.value_max ?? cond.value));
+        const hi = Math.max(Number(cond.value), Number(cond.value_max ?? cond.value));
+        return `${formatChannelVal(cond.channel, lo)}〜${formatChannelVal(cond.channel, hi)} でON`;
+      }
+      if (cond.op === "outside") return `${v1}..${v2} 外でON`;
+      return "";
+    }
+
+    function sliderTrackBackground(channelId, op, rawVal, rawMax) {
+      const b = channelSliderBounds(channelId);
+      const span = Math.max(1e-6, b.max - b.min);
+      const toPct = (rv) => clampVal(((toDisplayVal(channelId, rv) - b.min) / span) * 100, 0, 100);
+      const p1 = toPct(rawVal);
+      const p2 = toPct(rawMax ?? rawVal);
+      const dark = "#111114";
+      const soft = "rgba(17, 17, 20, 0.12)";
+      if (op === ">=") {
+        return `linear-gradient(to right, ${soft} 0%, ${soft} ${p1}%, ${dark} ${p1}%, ${dark} 100%)`;
+      }
+      if (op === "<=") {
+        return `linear-gradient(to right, ${dark} 0%, ${dark} ${p1}%, ${soft} ${p1}%, ${soft} 100%)`;
+      }
+      const lo = Math.min(p1, p2);
+      const hi = Math.max(p1, p2);
+      if (op === "between") {
+        return `linear-gradient(to right, ${soft} 0%, ${soft} ${lo}%, ${dark} ${lo}%, ${dark} ${hi}%, ${soft} ${hi}%, ${soft} 100%)`;
+      }
+      if (op === "outside") {
+        return `linear-gradient(to right, ${dark} 0%, ${dark} ${lo}%, ${soft} ${lo}%, ${soft} ${hi}%, ${dark} ${hi}%, ${dark} 100%)`;
+      }
+      return soft;
+    }
+
+    function syncConditionVisuals(cardEl, cond) {
+      if (!cardEl) return;
+      const bg = sliderTrackBackground(cond.channel, cond.op, cond.value, cond.value_max);
+      cardEl.querySelectorAll('input[type="range"].glass-range').forEach(rng => {
+        rng.style.background = bg;
+      });
+      const badge = cardEl.querySelector(".cond-zone-badge");
+      if (badge) badge.textContent = condZoneText(cond);
+    }
+
     function renderConditionCardHtml(c, cIdx, attrPrefix, grabAttr, delAttr, showHysteresis = true) {
       const isRange = c.op === "between" || c.op === "outside";
       const isPct = isPercentChannel(c.channel);
@@ -2714,6 +2888,7 @@
       const dispVal = toDisplayVal(c.channel, c.value);
       const dispMax = toDisplayVal(c.channel, c.value_max ?? c.value);
       const dispHyst = toDisplayVal(c.channel, c.hysteresis ?? 0);
+      const trackBg = sliderTrackBackground(c.channel, c.op, c.value, c.value_max);
       const liveOk = isChannelLive(c.channel);
       const svgInner = buildMotionSvgInner(c.channel, c.value, {
         liveVal: state.liveValues[c.channel],
@@ -2730,8 +2905,8 @@
             <div class="cond-top">
               <select data-role="channel" data-${attrPrefix}="channel" data-c="${cIdx}">${channelOptionsHtml(c.channel)}</select>
               <select data-role="op" data-${attrPrefix}="op" data-c="${cIdx}">
-                <option value=">=" ${c.op === ">=" ? "selected" : ""}>&gt;=</option>
-                <option value="<=" ${c.op === "<=" ? "selected" : ""}>&lt;=</option>
+                <option value=">=" ${c.op === ">=" ? "selected" : ""}>以上 (&gt;=)</option>
+                <option value="<=" ${c.op === "<=" ? "selected" : ""}>以下 (&lt;=)</option>
                 <option value="between" ${c.op === "between" ? "selected" : ""}>範囲内</option>
                 <option value="outside" ${c.op === "outside" ? "selected" : ""}>範囲外</option>
               </select>
@@ -2740,14 +2915,14 @@
             </div>
             <div class="cond-slider-row">
               <span class="slider-tag">${isRange ? "下限" : "基準"}</span>
-              <input type="range" class="glass-range" min="${b.min}" max="${b.max}" step="${b.step}" value="${clampVal(dispVal, b.min, b.max)}" data-${attrPrefix}-range="value" data-c="${cIdx}" />
+              <input type="range" class="glass-range" style="background:${trackBg};" min="${b.min}" max="${b.max}" step="${b.step}" value="${clampVal(dispVal, b.min, b.max)}" data-${attrPrefix}-range="value" data-c="${cIdx}" />
               <input type="number" step="${numStep}" ${numBounds} value="${dispVal}" data-${attrPrefix}="value" data-c="${cIdx}" />
               <span class="unit-txt">${escapeAttr(unit)}</span>
             </div>
             ${isRange ? `
               <div class="cond-slider-row">
                 <span class="slider-tag">上限</span>
-                <input type="range" class="glass-range" min="${b.min}" max="${b.max}" step="${b.step}" value="${clampVal(dispMax, b.min, b.max)}" data-${attrPrefix}-range="value_max" data-c="${cIdx}" />
+                <input type="range" class="glass-range" style="background:${trackBg};" min="${b.min}" max="${b.max}" step="${b.step}" value="${clampVal(dispMax, b.min, b.max)}" data-${attrPrefix}-range="value_max" data-c="${cIdx}" />
                 <input type="number" step="${numStep}" ${numBounds} value="${dispMax}" data-${attrPrefix}="value_max" data-c="${cIdx}" />
                 <span class="unit-txt">${escapeAttr(unit)}</span>
               </div>
@@ -3150,6 +3325,7 @@
             }
             const box = pane.querySelector(`[data-preview-kind="ac"][data-preview-idx="${c}"]`);
             updatePreviewBox(box, cond.channel, cond.value, { op: cond.op, valueMax: cond.value_max, hysteresis: cond.hysteresis });
+            syncConditionVisuals(pane.querySelector(`[data-cond-card="ac:${c}"]`), cond);
             const sub = document.querySelector(`.item-row[data-sel-act="${rIdx}"] .row-sub`);
             if (sub) sub.textContent = condSummary(rule.conditions);
           }
@@ -3166,6 +3342,7 @@
           if (numEl) numEl.value = toDisplayVal(cond.channel, cond[f]);
           const box = pane.querySelector(`[data-preview-kind="ac"][data-preview-idx="${c}"]`);
           updatePreviewBox(box, cond.channel, cond.value, { op: cond.op, valueMax: cond.value_max, hysteresis: cond.hysteresis });
+          syncConditionVisuals(pane.querySelector(`[data-cond-card="ac:${c}"]`), cond);
           const sub = document.querySelector(`.item-row[data-sel-act="${rIdx}"] .row-sub`);
           if (sub) sub.textContent = condSummary(rule.conditions);
           scheduleApplyProfile();
@@ -3514,6 +3691,7 @@
             }
             const box = pane.querySelector(`[data-preview-kind="axc"][data-preview-idx="${c}"]`);
             updatePreviewBox(box, cond.channel, cond.value, { op: cond.op, valueMax: cond.value_max, hysteresis: cond.hysteresis });
+            syncConditionVisuals(pane.querySelector(`[data-cond-card="axc:${c}"]`), cond);
             updateAxisSub();
           }
           scheduleApplyProfile();
@@ -3529,6 +3707,7 @@
           if (numEl) numEl.value = toDisplayVal(cond.channel, cond[f]);
           const box = pane.querySelector(`[data-preview-kind="axc"][data-preview-idx="${c}"]`);
           updatePreviewBox(box, cond.channel, cond.value, { op: cond.op, valueMax: cond.value_max, hysteresis: cond.hysteresis });
+          syncConditionVisuals(pane.querySelector(`[data-cond-card="axc:${c}"]`), cond);
           updateAxisSub();
           scheduleApplyProfile();
         });
@@ -3854,6 +4033,7 @@
             }
             const box = container.querySelector(`[data-preview-kind="tc"][data-preview-idx="${i}"]`);
             updatePreviewBox(box, cond.channel, cond.value, { op: cond.op, valueMax: cond.value_max, hysteresis: cond.hysteresis });
+            syncConditionVisuals(container.querySelector(`[data-cond-card="tc:${i}"]`), cond);
           }
         });
       });
@@ -3867,6 +4047,7 @@
           if (numEl) numEl.value = toDisplayVal(cond.channel, cond[f]);
           const box = container.querySelector(`[data-preview-kind="tc"][data-preview-idx="${i}"]`);
           updatePreviewBox(box, cond.channel, cond.value, { op: cond.op, valueMax: cond.value_max, hysteresis: cond.hysteresis });
+          syncConditionVisuals(container.querySelector(`[data-cond-card="tc:${i}"]`), cond);
         });
       });
       container.querySelectorAll("[data-tgrab]").forEach(btn => {
