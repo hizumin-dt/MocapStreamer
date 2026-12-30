@@ -155,6 +155,7 @@
   - **A案（使い勝手向上）**: `last_session.json` による前回モード／プロファイル自動復元、未保存変更時の離脱・切替・終了警告（カスタムモーダル＋`beforeunload`）、および `一覧` タブでの **JSON インポート／エクスポート** を追加。
   - **B案（XIAO 内蔵フラッシュ保存）**: `xiao_glove.ino` で mbed KVStore (`/kv/mocap_glove_cal`) を使い、`o`/`OPEN`/`b`/`BENT` のキャリブレーション値を本体フラッシュへ永続化・起動時自動復元（`RESETCAL` で初期化）。
   - **C案（Windows スキャンコード対応）**: `WindowsSendInputBackend` に PS/2 Set 1 ハードウェアスキャンコード（`KEYEVENTF_SCANCODE`）送信を追加し、フルスクリーン 3D ゲームの入力互換性を強化。
+  - **iOS UI 統一**: `ContentView.swift` / `CameraPreviewView.swift` を PC Web UI と同じ **白ベース・モノクロ Liquid Glass**（`preferredColorScheme(.light)`・絵文字不使用・黒開始/赤停止ボタン・モノクロ高コントラストオーバーレイ）へ刷新し、2点LED検出時に `X差 / Y差 (%)` を iPhone 上へ表示。
 - **2026-12-29**:
   - 緑LEDの上下並び検知用チャンネル `led.dx` / `led.dy` を追加（`mapper_engine.py`・Web UI・テスト）。
   - iOS側で2点LED上下並び時の左右ラベル反転によるフィルタ飛びを防止（`MotionTracker.swift`）。

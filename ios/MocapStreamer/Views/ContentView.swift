@@ -1,6 +1,51 @@
 import SwiftUI
 import UIKit
 
+// Monochrome Liquid Glass palette matching pc_receiver/web_ui/index.html
+private enum GlassPalette {
+    static let bgTop = Color(red: 0.980, green: 0.984, blue: 0.988)      // #fafbfc
+    static let bgMid = Color(red: 0.945, green: 0.949, blue: 0.961)      // #f1f2f5
+    static let bgBot = Color(red: 0.965, green: 0.969, blue: 0.976)      // #f6f7f9
+    static let ink = Color(red: 0.067, green: 0.067, blue: 0.078)        // #111114
+    static let inkSecondary = Color(red: 0.290, green: 0.290, blue: 0.322) // #4a4a52
+    static let inkMuted = Color(red: 0.494, green: 0.494, blue: 0.533)   // #7e7e88
+    static let edge = Color.black.opacity(0.08)
+    static let stopRedTop = Color(red: 0.937, green: 0.267, blue: 0.267) // #ef4444
+    static let stopRedBot = Color(red: 0.863, green: 0.149, blue: 0.149) // #dc2626
+}
+
+private struct LiquidGlassCardModifier: ViewModifier {
+    var cornerRadius: CGFloat = 18
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(Color.white.opacity(0.56))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.92), lineWidth: 1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(GlassPalette.edge, lineWidth: 0.6)
+            )
+            .shadow(color: Color.black.opacity(0.055), radius: 14, x: 0, y: 6)
+            .shadow(color: Color.black.opacity(0.025), radius: 3, x: 0, y: 1)
+    }
+}
+
+private extension View {
+    func liquidGlassCard(cornerRadius: CGFloat = 18) -> some View {
+        modifier(LiquidGlassCardModifier(cornerRadius: cornerRadius))
+    }
+}
+
 struct ContentView: View {
     @StateObject private var tracker = MotionTracker()
 
@@ -17,17 +62,18 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            ambientBackground
 
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
                 telemetryHeader
                 cameraStage
                 liveDataStrip
                 connectionControlPanel
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
+        .preferredColorScheme(.light)
         .onAppear {
             tracker.startCamera()
         }
@@ -42,64 +88,120 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) {
             SettingsSheet(config: $tracker.config)
                 .presentationDetents([.medium, .large])
+                .preferredColorScheme(.light)
         }
+    }
+
+    // MARK: - Ambient Monochrome Background
+
+    private var ambientBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: [GlassPalette.bgTop, GlassPalette.bgMid, GlassPalette.bgBot],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color.white.opacity(0.95), Color(white: 0.89).opacity(0.45), .clear],
+                        center: .center,
+                        startRadius: 10,
+                        endRadius: 210
+                    )
+                )
+                .frame(width: 420, height: 420)
+                .offset(x: -120, y: -280)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color(white: 0.84).opacity(0.45), .clear],
+                        center: .center,
+                        startRadius: 10,
+                        endRadius: 200
+                    )
+                )
+                .frame(width: 380, height: 380)
+                .offset(x: 150, y: -60)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [Color.white.opacity(0.90), Color(white: 0.87).opacity(0.35), .clear],
+                        center: .center,
+                        startRadius: 10,
+                        endRadius: 220
+                    )
+                )
+                .frame(width: 440, height: 440)
+                .offset(x: 40, y: 310)
+        }
+        .ignoresSafeArea()
     }
 
     // MARK: - Top Telemetry HUD
 
     private var telemetryHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             metricPill(
                 title: "CAM",
                 value: String(format: "%.0fHz", tracker.telemetry.captureFPS),
-                tint: tracker.telemetry.captureFPS >= 55 ? .green : .yellow
+                active: tracker.telemetry.captureFPS >= 55
             )
             metricPill(
                 title: "UDP",
                 value: tracker.networkStats.isStreaming
                     ? String(format: "%.0fHz", tracker.networkStats.sentFPS)
                     : "OFF",
-                tint: tracker.networkStats.isStreaming ? .cyan : .gray
+                active: tracker.networkStats.isStreaming
             )
             metricPill(
                 title: "推論",
                 value: String(format: "%.1fms", tracker.telemetry.inferenceMs),
-                tint: tracker.telemetry.inferenceMs < 12 ? .green : .orange
+                active: tracker.telemetry.inferenceMs > 0 && tracker.telemetry.inferenceMs < 12
             )
             metricPill(
                 title: "温度",
                 value: tracker.telemetry.thermalLabel,
-                tint: tracker.telemetry.thermalWarning ? .red : .green
+                active: !tracker.telemetry.thermalWarning,
+                warn: tracker.telemetry.thermalWarning
             )
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Button {
                 showSettings = true
             } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(8)
-                    .background(Color.white.opacity(0.14), in: Circle())
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(GlassPalette.ink)
+                    .frame(width: 36, height: 36)
+                    .liquidGlassCard(cornerRadius: 18)
             }
             .accessibilityLabel("最適化設定")
         }
     }
 
-    private func metricPill(title: String, value: String, tint: Color) -> some View {
+    private func metricPill(title: String, value: String, active: Bool, warn: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(warn ? GlassPalette.stopRedBot : (active ? GlassPalette.ink : GlassPalette.inkMuted.opacity(0.45)))
+                    .frame(width: 5, height: 5)
+                Text(title)
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(GlassPalette.inkMuted)
+            }
             Text(value)
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .foregroundStyle(tint)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(warn ? GlassPalette.stopRedBot : GlassPalette.ink)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .liquidGlassCard(cornerRadius: 12)
     }
 
     // MARK: - Camera Preview & Power Save Stage
@@ -109,16 +211,16 @@ struct ContentView: View {
             if let err = tracker.permissionError {
                 VStack(spacing: 10) {
                     Image(systemName: "camera.fill.badge.ellipsis")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.orange)
+                        .font(.system(size: 32))
+                        .foregroundStyle(GlassPalette.inkSecondary)
                     Text(err)
                         .font(.callout)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(GlassPalette.ink)
                 }
-                .padding()
+                .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                .liquidGlassCard(cornerRadius: 22)
             } else if showPreview {
                 ZStack {
                     CameraPreviewView(
@@ -130,37 +232,55 @@ struct ContentView: View {
                         hands: tracker.telemetry.hands
                     )
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16)
-                        .stroke(tracker.networkStats.isStreaming ? Color.cyan.opacity(0.6) : Color.white.opacity(0.15), lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(
+                            tracker.networkStats.isStreaming
+                                ? GlassPalette.ink.opacity(0.42)
+                                : Color.white.opacity(0.92),
+                            lineWidth: 1.5
+                        )
                 )
+                .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
             } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "bolt.shield.fill")
-                        .font(.system(size: 38))
-                        .foregroundStyle(.green)
+                VStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(GlassPalette.ink.opacity(0.06))
+                            .frame(width: 54, height: 54)
+                        Circle()
+                            .fill(GlassPalette.ink)
+                            .frame(width: 14, height: 14)
+                    }
                     Text("プレビューOFF（省電力モード）")
-                        .font(.headline)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(GlassPalette.ink)
                     Text("カメラとUDP送信はバックグラウンドで継続中です")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("\(tracker.telemetry.activeResolution) • \(tracker.telemetry.effectivePreset.displayName)")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(GlassPalette.inkMuted)
+                    Text("\(tracker.telemetry.activeResolution) · \(tracker.telemetry.effectivePreset.displayName)")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(GlassPalette.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(GlassPalette.ink.opacity(0.05), in: Capsule())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
+                .liquidGlassCard(cornerRadius: 22)
             }
 
             // Floating quick actions on preview stage
             VStack {
-                HStack {
-                    Text("\(tracker.telemetry.activeResolution) • \(tracker.telemetry.effectivePreset.displayName)")
+                HStack(spacing: 8) {
+                    Text("\(tracker.telemetry.activeResolution) · \(tracker.telemetry.effectivePreset.displayName)")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .foregroundStyle(GlassPalette.ink)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
                         .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().fill(Color.white.opacity(0.52)).allowsHitTesting(false))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.88), lineWidth: 0.8))
 
                     Spacer()
 
@@ -168,22 +288,28 @@ struct ContentView: View {
                         showPreview.toggle()
                     } label: {
                         Label(showPreview ? "画面OFF" : "画面ON", systemImage: showPreview ? "eye.slash" : "eye")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(GlassPalette.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().fill(Color.white.opacity(0.55)).allowsHitTesting(false))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: 0.8))
                     }
 
                     Button {
                         tracker.config.useFrontCamera.toggle()
                     } label: {
                         Image(systemName: "arrow.triangle.2.circlepath.camera")
-                            .font(.caption.weight(.semibold))
-                            .padding(7)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(GlassPalette.ink)
+                            .padding(8)
                             .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().fill(Color.white.opacity(0.55)).allowsHitTesting(false))
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 0.8))
                     }
                 }
-                .padding(10)
+                .padding(11)
 
                 Spacer()
             }
@@ -194,17 +320,15 @@ struct ContentView: View {
     // MARK: - Live Tracking Readout
 
     private var liveDataStrip: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             // Face orientation card
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("FACE")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(GlassPalette.inkSecondary)
                     Spacer()
-                    Text(tracker.telemetry.face.detected ? "検出" : "未検出")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(tracker.telemetry.face.detected ? .green : .secondary)
+                    statusPill(text: tracker.telemetry.face.detected ? "検出" : "待機", on: tracker.telemetry.face.detected)
                 }
                 Text(String(
                     format: "Y:%+5.1f° P:%+5.1f° R:%+5.1f°",
@@ -212,91 +336,103 @@ struct ContentView: View {
                     tracker.telemetry.face.pitch,
                     tracker.telemetry.face.roll
                 ))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.white)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(GlassPalette.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
             }
-            .padding(8)
+            .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+            .liquidGlassCard(cornerRadius: 16)
 
-            // Hands / LED card
-            VStack(alignment: .leading, spacing: 3) {
+            // Hands / LED card (includes dual-LED X/Y diff % for vertical alignment checks)
+            VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(tracker.config.handMode == .greenLED ? "LED" : "HANDS")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(tracker.config.handMode == .greenLED ? Color.green : Color.orange)
+                        .foregroundStyle(GlassPalette.inkSecondary)
                     Spacer()
-                    Text(tracker.config.handMode == .greenLED
-                         ? (tracker.telemetry.hands.isEmpty ? "未検出" : "ロック")
-                         : "\(tracker.telemetry.hands.count)/\(tracker.config.maxHands)")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(tracker.telemetry.hands.isEmpty ? Color.gray : Color.green)
+                    statusPill(
+                        text: tracker.config.handMode == .greenLED
+                            ? (tracker.telemetry.hands.isEmpty ? "待機" : "\(tracker.telemetry.hands.count)点")
+                            : "\(tracker.telemetry.hands.count)/\(tracker.config.maxHands)",
+                        on: !tracker.telemetry.hands.isEmpty
+                    )
                 }
-                if let primary = tracker.telemetry.hands.first {
-                    if tracker.config.handMode == .greenLED {
-                        Text(String(
-                            format: "X:%.2f Y:%.2f Z:%.2f",
-                            primary.x,
-                            primary.y,
-                            primary.size
-                        ))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white)
-                    } else {
-                        Text(String(
-                            format: "%@ (%.2f,%.2f) Z:%.2f",
-                            primary.side.prefix(1).uppercased(),
-                            primary.x,
-                            primary.y,
-                            primary.size
-                        ))
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white)
-                    }
-                } else {
-                    Text(tracker.config.handMode == .greenLED ? "緑LEDを映してください" : "手をカメラに映してください")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
+                ledReadoutText
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(tracker.telemetry.hands.isEmpty ? GlassPalette.inkMuted : GlassPalette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .padding(8)
+            .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+            .liquidGlassCard(cornerRadius: 16)
         }
+    }
+
+    @ViewBuilder
+    private var ledReadoutText: some View {
+        let ledHands = tracker.telemetry.hands.filter { $0.side.hasPrefix("led_") }
+        if tracker.config.handMode == .greenLED && ledHands.count >= 2 {
+            let dxPct = min(100, Int((abs(ledHands[1].x - ledHands[0].x) * 100.0).rounded()))
+            let dyPct = min(100, Int((abs(ledHands[1].y - ledHands[0].y) * 100.0).rounded()))
+            Text("X差:\(dxPct)% Y差:\(dyPct)%")
+        } else if let primary = tracker.telemetry.hands.first {
+            let xPct = min(100, Int((primary.x * 100.0).rounded()))
+            let yPct = min(100, Int((primary.y * 100.0).rounded()))
+            let zPct = min(100, Int((primary.size * 100.0).rounded()))
+            Text("X:\(xPct)% Y:\(yPct)% Z:\(zPct)%")
+        } else {
+            Text(tracker.config.handMode == .greenLED ? "緑LEDを映してください" : "手を映してください")
+        }
+    }
+
+    private func statusPill(text: String, on: Bool) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(on ? Color.white : GlassPalette.inkMuted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(on ? GlassPalette.ink : GlassPalette.ink.opacity(0.06), in: Capsule())
     }
 
     // MARK: - UDP Connection & Calibration Controls
 
     private var connectionControlPanel: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("PC IPアドレス")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(GlassPalette.inkMuted)
                     TextField("192.168.1.10", text: $pcHost)
                         .keyboardType(.decimalPad)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($focusedField, equals: .host)
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                        .foregroundStyle(GlassPalette.ink)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(GlassPalette.edge, lineWidth: 1))
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("ポート")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(GlassPalette.inkMuted)
                     TextField("9000", text: $pcPortText)
                         .keyboardType(.numberPad)
                         .focused($focusedField, equals: .port)
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(GlassPalette.ink)
                         .frame(width: 78)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(Color.white.opacity(0.76), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(GlassPalette.edge, lineWidth: 1))
                 }
             }
 
@@ -310,18 +446,33 @@ struct ContentView: View {
                         tracker.startStreaming(host: pcHost, port: port)
                     }
                 } label: {
-                    HStack {
+                    HStack(spacing: 6) {
                         Image(systemName: tracker.networkStats.isStreaming ? "stop.fill" : "paperplane.fill")
+                            .font(.system(size: 13, weight: .semibold))
                         Text(tracker.networkStats.isStreaming ? "UDP送信を停止" : "PCへUDP送信開始")
-                            .fontWeight(.bold)
+                            .font(.system(size: 14, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 13)
+                    .foregroundStyle(Color.white)
                     .background(
-                        tracker.networkStats.isStreaming ? Color.red : Color.cyan,
-                        in: RoundedRectangle(cornerRadius: 12)
+                        LinearGradient(
+                            colors: tracker.networkStats.isStreaming
+                                ? [GlassPalette.stopRedTop, GlassPalette.stopRedBot]
+                                : [Color(red: 0.141, green: 0.141, blue: 0.161), GlassPalette.ink],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: Capsule()
                     )
-                    .foregroundStyle(tracker.networkStats.isStreaming ? .white : .black)
+                    .shadow(
+                        color: tracker.networkStats.isStreaming
+                            ? GlassPalette.stopRedBot.opacity(0.28)
+                            : Color.black.opacity(0.20),
+                        radius: 10,
+                        x: 0,
+                        y: 4
+                    )
                 }
 
                 Button {
@@ -329,16 +480,21 @@ struct ContentView: View {
                 } label: {
                     VStack(spacing: 2) {
                         Image(systemName: "scope")
+                            .font(.system(size: 13, weight: .semibold))
                         Text("正面基準")
-                            .font(.caption2.weight(.bold))
+                            .font(.system(size: 10, weight: .semibold))
                     }
                     .frame(width: 74)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 9)
+                    .foregroundStyle(tracker.isCalibrated ? Color.white : GlassPalette.ink)
                     .background(
-                        tracker.isCalibrated ? Color.green.opacity(0.28) : Color.white.opacity(0.14),
-                        in: RoundedRectangle(cornerRadius: 12)
+                        tracker.isCalibrated ? GlassPalette.ink : Color.white.opacity(0.76),
+                        in: Capsule()
                     )
-                    .foregroundStyle(.white)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(tracker.isCalibrated ? GlassPalette.ink : GlassPalette.edge, lineWidth: 1)
+                    )
                 }
                 .contextMenu {
                     Button("キャリブレーションをリセット", role: .destructive) {
@@ -350,7 +506,7 @@ struct ContentView: View {
             if let error = tracker.networkStats.lastError {
                 Text(error)
                     .font(.caption2)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(GlassPalette.stopRedBot)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if tracker.networkStats.isStreaming {
                 HStack {
@@ -359,11 +515,11 @@ struct ContentView: View {
                     Text(String(format: "%.1f KB/s", Double(tracker.networkStats.bytesPerSecond) / 1024.0))
                 }
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(GlassPalette.inkMuted)
             }
         }
-        .padding(10)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+        .padding(14)
+        .liquidGlassCard(cornerRadius: 22)
     }
 }
 
@@ -393,6 +549,7 @@ private struct SettingsSheet: View {
                                     .foregroundStyle(.secondary)
                             }
                             Slider(value: $config.ledGreenThreshold, in: 15...120, step: 1)
+                                .tint(GlassPalette.ink)
                             Text("低い＝反応しやすい / 高い＝誤検出を減らす")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -407,6 +564,7 @@ private struct SettingsSheet: View {
                                     .foregroundStyle(.secondary)
                             }
                             Slider(value: $config.ledMinBrightness, in: 40...240, step: 2)
+                                .tint(GlassPalette.ink)
                             Text("暗い緑の背景を拾う場合は上げてください")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
@@ -463,11 +621,14 @@ private struct SettingsSheet: View {
                     }
                 }
             }
+            .tint(GlassPalette.ink)
             .navigationTitle("軸・トラッキング設定")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完了") { dismiss() }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(GlassPalette.ink)
                 }
             }
         }
