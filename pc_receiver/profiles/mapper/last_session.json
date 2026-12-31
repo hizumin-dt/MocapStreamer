@@ -1,0 +1,7 @@
+{
+  "app_mode": "game",
+  "active_profile_by_mode": {
+    "game": "fps_face_ads_gyro",
+    "desktop": "desktop_default"
+  }
+}

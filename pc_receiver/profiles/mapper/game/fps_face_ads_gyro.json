@@ -104,6 +104,7 @@
       "curve": 1.35,
       "max_speed": 1400.0,
       "invert": false,
+      "smoothing": 0.55,
       "conditions": []
     },
     {
@@ -118,6 +119,7 @@
       "curve": 1.35,
       "max_speed": 1100.0,
       "invert": true,
+      "smoothing": 0.55,
       "conditions": []
     },
     {

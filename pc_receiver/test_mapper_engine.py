@@ -558,6 +558,96 @@ class TestMapperEngine(unittest.TestCase):
         engine.update(snap_off, now=1.50)
         self.assertEqual(len(haptic_log), 3)
 
+    def test_axis_smoothing_ramps_smoothly_and_stops_cleanly(self) -> None:
+        profile = MapperProfile(
+            name="Smoothing Test",
+            axis_rules=(
+                AxisRule(
+                    id="smooth_yaw",
+                    name="Smooth Yaw",
+                    channel="face.yaw",
+                    target="mouse_x",
+                    center=0.0,
+                    deadzone=0.0,
+                    sensitivity=100.0,
+                    curve=1.0,
+                    max_speed=1000.0,
+                    smoothing=0.6,
+                ),
+            ),
+        )
+        backend = DryRunInputBackend()
+        engine = UnifiedMapperEngine(profile, backend)
+
+        snap_move = build_snapshot(motion_frame=_make_motion_frame(yaw=10.0))
+        # First tick ramps up smoothly (less than unsmoothed 1000 * 0.0167 = 16 px)
+        r1 = engine.update(snap_move, now=1.0)
+        r2 = engine.update(snap_move, now=1.0 + 1.0 / 60.0)
+        self.assertGreater(r1["dx"], 0)
+        self.assertGreater(r2["dx"], r1["dx"])
+        self.assertLess(r1["dx"], 16)
+
+        # Returning to zero decays smoothly to 0 with no permanent drift
+        snap_zero = build_snapshot(motion_frame=_make_motion_frame(yaw=0.0))
+        t = 1.0 + 2.0 / 60.0
+        last_dx = 1
+        for _ in range(40):
+            last_dx = engine.update(snap_zero, now=t)["dx"]
+            t += 1.0 / 60.0
+        self.assertEqual(last_dx, 0)
+        self.assertEqual(engine._axis_smoothed["smooth_yaw"], 0.0)
+
+    def test_axis_relative_one_to_one_and_hybrid_modes(self) -> None:
+        # 1. Relative (1:1 delta) mode: first frame seeds with zero jump, holding still outputs 0
+        rel_profile = MapperProfile(
+            name="Relative Test",
+            axis_rules=(
+                AxisRule(
+                    id="rel_yaw",
+                    name="1:1 Yaw",
+                    channel="face.yaw",
+                    target="mouse_x",
+                    sensitivity=5.0,
+                    axis_mode="relative",
+                ),
+            ),
+        )
+        rel_engine = UnifiedMapperEngine(rel_profile, DryRunInputBackend())
+        self.assertEqual(rel_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=10.0)), now=1.0)["dx"], 0)
+        # Move +4 deg -> exactly +20 px
+        self.assertEqual(rel_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=14.0)), now=1.02)["dx"], 20)
+        # Stop at 14 deg -> exactly 0 px
+        self.assertEqual(rel_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=14.0)), now=1.04)["dx"], 0)
+        # Return -4 deg -> exactly -20 px
+        self.assertEqual(rel_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=10.0)), now=1.06)["dx"], -20)
+
+        # 2. Hybrid mode: inside edge_zone=20 acts 1:1; beyond edge_zone=20 keeps turning continuously
+        hyb_profile = MapperProfile(
+            name="Hybrid Test",
+            axis_rules=(
+                AxisRule(
+                    id="hyb_yaw",
+                    name="Hybrid Yaw",
+                    channel="face.yaw",
+                    target="mouse_x",
+                    center=0.0,
+                    sensitivity=10.0,
+                    curve=1.0,
+                    max_speed=1000.0,
+                    axis_mode="hybrid",
+                    edge_zone=20.0,
+                ),
+            ),
+        )
+        hyb_engine = UnifiedMapperEngine(hyb_profile, DryRunInputBackend())
+        self.assertEqual(hyb_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=0.0)), now=2.0)["dx"], 0)
+        # Inside center (yaw=5) -> 1:1 (+50 px), then holding still stops (0 px)
+        self.assertEqual(hyb_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=5.0)), now=2.02)["dx"], 50)
+        self.assertEqual(hyb_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=5.0)), now=2.04)["dx"], 0)
+        # Beyond edge_zone (yaw=30, effective=10, speed=100 px/s) -> keeps rotating while held still
+        self.assertGreater(hyb_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=30.0)), now=2.09)["dx"], 0)
+        self.assertGreater(hyb_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=30.0)), now=2.14)["dx"], 0)
+
 
 class TestMapperAppIntegration(unittest.TestCase):
     def _http_json(self, base_url: str, path: str, method: str = "GET", body: dict | None = None) -> dict:

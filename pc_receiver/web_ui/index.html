@@ -3563,6 +3563,22 @@
             <label>入力センサー</label>
             <select id="ax-channel">${channelOptionsHtml(axis.channel)}</select>
           </div>
+          <div class="form-grid">
+            <div class="field" style="${axis.axis_mode === "hybrid" ? "" : "grid-column: 1 / -1;"}">
+              <label>動作モード</label>
+              <select id="ax-mode">
+                <option value="rate" ${(axis.axis_mode || "rate") === "rate" ? "selected" : ""}>速度（回り続ける）</option>
+                <option value="relative" ${axis.axis_mode === "relative" ? "selected" : ""}>1対1 差分（止めたら即停止）</option>
+                <option value="hybrid" ${axis.axis_mode === "hybrid" ? "selected" : ""}>ハイブリッド（中央1対1・端で旋回）</option>
+              </select>
+            </div>
+            ${axis.axis_mode === "hybrid" ? `
+              <div class="field">
+                <label>旋回開始の境目${axisUnit ? ` (${escapeAttr(axisUnit)})` : ""}</label>
+                <input type="number" step="${axisStep}" min="0" id="ax-edge" value="${toDisplayVal(axis.channel, axis.edge_zone ?? 20)}" />
+              </div>
+            ` : ""}
+          </div>
           <div class="axis-preview-bar">
             <div class="motion-preview-box" id="ax-motion-preview" title="黒: 中心値・帯: デッドゾーン / 薄い線: 実測ライブ値">
               <span class="motion-live-tag ${axLiveOk ? "on" : ""}"></span>
@@ -3591,6 +3607,10 @@
             <div class="field"><label>感度</label><input type="number" step="any" min="0" id="ax-sens" value="${axis.sensitivity}" /></div>
             <div class="field"><label>カーブ</label><input type="number" step="0.1" min="0.2" max="4" id="ax-curve" value="${axis.curve}" /></div>
             <div class="field"><label>最大速度</label><input type="number" step="50" min="10" id="ax-max" value="${axis.max_speed}" /></div>
+            <div class="field">
+              <label>滑らかさ <span class="mono muted" id="ax-smooth-val">${Math.round((axis.smoothing || 0) * 100)}%</span></label>
+              <input type="range" class="glass-range" id="ax-smooth" min="0" max="95" step="5" value="${Math.round((axis.smoothing || 0) * 100)}" style="margin-top:8px;" />
+            </div>
           </div>
         </div>
 
@@ -3633,6 +3653,22 @@
         scheduleApplyProfile();
       });
       pane.querySelector("#ax-channel").addEventListener("change", (e) => { axis.channel = e.target.value; renderAxisList(false); scheduleApplyProfile(); });
+      pane.querySelector("#ax-mode").addEventListener("change", (e) => {
+        axis.axis_mode = e.target.value;
+        if (axis.axis_mode === "hybrid" && axis.edge_zone == null) {
+          axis.edge_zone = axisIsPct ? 0.2 : 20.0;
+        }
+        renderAxisDetail();
+        updateAxisSub();
+        scheduleApplyProfile();
+      });
+      const edgeEl = pane.querySelector("#ax-edge");
+      if (edgeEl) {
+        edgeEl.addEventListener("input", (e) => {
+          axis.edge_zone = fromDisplayVal(axis.channel, e.target.value);
+          scheduleApplyProfile();
+        });
+      }
       pane.querySelector("#ax-target").addEventListener("change", (e) => { axis.target = e.target.value; renderAxisList(false); scheduleApplyProfile(); });
       pane.querySelector("#ax-invert").addEventListener("change", (e) => { axis.invert = e.target.checked; renderAxisList(false); scheduleApplyProfile(); });
       const refreshAxisPreview = () => {
@@ -3683,6 +3719,13 @@
       pane.querySelector("#ax-sens").addEventListener("input", (e) => { axis.sensitivity = parseFloat(e.target.value) || 0; updateAxisSub(); scheduleApplyProfile(); });
       pane.querySelector("#ax-curve").addEventListener("input", (e) => { axis.curve = parseFloat(e.target.value) || 1; redrawCurve(); scheduleApplyProfile(); });
       pane.querySelector("#ax-max").addEventListener("input", (e) => { axis.max_speed = parseFloat(e.target.value) || 100; scheduleApplyProfile(); });
+      pane.querySelector("#ax-smooth").addEventListener("input", (e) => {
+        const pct = Math.max(0, Math.min(95, Number(e.target.value) || 0));
+        axis.smoothing = Number((pct / 100).toFixed(2));
+        const lbl = pane.querySelector("#ax-smooth-val");
+        if (lbl) lbl.textContent = `${pct}%`;
+        scheduleApplyProfile();
+      });
       pane.querySelector("#ax-center-now").addEventListener("click", () => {
         axis.center = Number((state.liveValues[axis.channel] ?? 0).toFixed(3));
         const disp = toDisplayVal(axis.channel, axis.center);

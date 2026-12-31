@@ -152,6 +152,7 @@ ALL_OUTPUT_NAMES: tuple[str, ...] = (
 
 VALID_OPS: frozenset[str] = frozenset({">=", "<=", "between", "outside"})
 VALID_AXIS_TARGETS: frozenset[str] = frozenset({"mouse_x", "mouse_y", "mouse_wheel"})
+VALID_AXIS_MODES: frozenset[str] = frozenset({"rate", "relative", "hybrid"})
 
 
 # ---------------------------------------------------------------------------
@@ -1339,10 +1340,13 @@ class AxisRule:
     max_speed: float = 1200.0
     invert: bool = False
     enabled: bool = True
+    smoothing: float = 0.0  # 0.0 = instant, 0.0..0.95 = silky velocity interpolation
+    axis_mode: str = "rate"  # "rate", "relative" (1:1 delta), "hybrid" (1:1 center + rate edge)
+    edge_zone: float = 20.0  # hybrid threshold from center where rate turning begins
     conditions: tuple[Condition, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "id": self.id,
             "name": self.name,
             "enabled": self.enabled,
@@ -1356,12 +1360,22 @@ class AxisRule:
             "invert": self.invert,
             "conditions": [c.to_dict() for c in self.conditions],
         }
+        if self.smoothing > 0.0:
+            out["smoothing"] = round(self.smoothing, 3)
+        if self.axis_mode != "rate":
+            out["axis_mode"] = self.axis_mode
+        if self.axis_mode == "hybrid" or self.edge_zone != 20.0:
+            out["edge_zone"] = self.edge_zone
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "AxisRule":
         target = str(data.get("target", "mouse_x")).lower()
         if target not in VALID_AXIS_TARGETS:
             raise ValueError(f"Unsupported axis target: {target!r}")
+        axis_mode = str(data.get("axis_mode", "rate") or "rate").strip().lower()
+        if axis_mode not in VALID_AXIS_MODES:
+            raise ValueError(f"Unsupported axis mode: {axis_mode!r}")
         return cls(
             id=str(data["id"]),
             name=str(data.get("name") or data["id"]),
@@ -1374,6 +1388,9 @@ class AxisRule:
             curve=max(0.2, min(4.0, float(data.get("curve", 1.2)))),
             max_speed=max(1.0, float(data.get("max_speed", 1200.0))),
             invert=bool(data.get("invert", False)),
+            smoothing=max(0.0, min(0.95, float(data.get("smoothing", 0.0)))),
+            axis_mode=axis_mode,
+            edge_zone=max(0.0, float(data.get("edge_zone", 20.0))),
             conditions=tuple(Condition.from_dict(c) for c in (data.get("conditions") or [])),
         )
 
@@ -1491,6 +1508,8 @@ class UnifiedMapperEngine:
         self._tap_release_at: dict[tuple[str, str], float] = {}
         self._held_outputs: set[str] = set()
         self._axis_accum: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
+        self._axis_smoothed: dict[str, float] = {}
+        self._axis_prev_val: dict[str, float] = {}
         self._last_tick: Optional[float] = None
         self._active_rule_ids: set[str] = set()
         self._active_axis_ids: set[str] = set()
@@ -1505,6 +1524,8 @@ class UnifiedMapperEngine:
             self._last_tap_at.clear()
             self._last_haptic_at.clear()
             self._axis_accum = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
+            self._axis_smoothed.clear()
+            self._axis_prev_val.clear()
 
     def set_backend(self, backend: InputBackend) -> None:
         with self._lock:
@@ -1636,13 +1657,18 @@ class UnifiedMapperEngine:
 
                 # 4. Evaluate continuous AxisRules (mouse X/Y & wheel)
                 vel: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
+                direct_delta: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
                 active_axes: set[str] = set()
                 for axis in self.profile.axis_rules:
                     if not axis.enabled:
                         self._axis_active[axis.id] = False
+                        self._axis_smoothed[axis.id] = 0.0
+                        self._axis_prev_val.pop(axis.id, None)
                         continue
                     if not snapshot.is_channel_available(axis.channel):
                         self._axis_active[axis.id] = False
+                        self._axis_smoothed[axis.id] = 0.0
+                        self._axis_prev_val.pop(axis.id, None)
                         continue
 
                     gate_ok = True
@@ -1655,9 +1681,77 @@ class UnifiedMapperEngine:
                             gate_ok = False
                     if not gate_ok:
                         self._axis_active[axis.id] = False
+                        self._axis_smoothed[axis.id] = 0.0
+                        self._axis_prev_val.pop(axis.id, None)
                         continue
 
-                    speed = compute_axis_velocity(axis, snapshot.values.get(axis.channel, 0.0))
+                    cur_val = snapshot.values.get(axis.channel, 0.0)
+                    prev_val = self._axis_prev_val.get(axis.id)
+                    self._axis_prev_val[axis.id] = cur_val
+
+                    use_relative = False
+                    raw_speed = 0.0
+                    if axis.axis_mode == "relative":
+                        use_relative = True
+                    elif axis.axis_mode == "hybrid":
+                        offset = cur_val - axis.center
+                        if abs(offset) <= axis.edge_zone:
+                            use_relative = True
+                        else:
+                            effective = abs(offset) - axis.edge_zone
+                            spd = min((effective ** axis.curve) * axis.sensitivity, axis.max_speed)
+                            sign = -1.0 if offset < 0.0 else 1.0
+                            if axis.invert:
+                                sign = -sign
+                            raw_speed = sign * spd
+                    else:
+                        raw_speed = compute_axis_velocity(axis, cur_val)
+
+                    if use_relative:
+                        if prev_val is None:
+                            dval = 0.0
+                        else:
+                            dval = cur_val - prev_val
+                            if axis.invert:
+                                dval = -dval
+                        if axis.smoothing > 0.0 and dt > 0.0:
+                            # Spread 1:1 delta smoothly across ticks via EMA velocity
+                            target_spd = (dval * axis.sensitivity) / dt
+                            prev_spd = self._axis_smoothed.get(axis.id, 0.0)
+                            s = max(0.0, min(0.95, axis.smoothing))
+                            alpha = 1.0 - math.pow(max(1e-6, s), dt * 60.0)
+                            spd = prev_spd + (target_spd - prev_spd) * alpha
+                            if abs(target_spd) < 1e-6 and abs(spd) < 1.0:
+                                spd = 0.0
+                            self._axis_smoothed[axis.id] = spd
+                            is_moving = abs(spd) > 1e-6
+                            self._axis_active[axis.id] = is_moving
+                            if is_moving:
+                                active_axes.add(axis.id)
+                                vel[axis.target] += spd
+                        else:
+                            self._axis_smoothed[axis.id] = 0.0
+                            delta_px = dval * axis.sensitivity
+                            is_moving = abs(delta_px) > 1e-6
+                            self._axis_active[axis.id] = is_moving
+                            if is_moving:
+                                active_axes.add(axis.id)
+                                direct_delta[axis.target] += delta_px
+                        continue
+
+                    if axis.smoothing > 0.0 and dt > 0.0:
+                        prev_speed = self._axis_smoothed.get(axis.id, 0.0)
+                        s = max(0.0, min(0.95, axis.smoothing))
+                        # Frame-rate-independent EMA anchored at 60Hz (faster decay on stop to feel crisp)
+                        base_alpha = 1.0 - s
+                        eff_alpha = min(1.0, base_alpha * 1.4) if abs(raw_speed) < 1e-6 else base_alpha
+                        alpha = 1.0 - math.pow(max(1e-6, 1.0 - eff_alpha), dt * 60.0)
+                        speed = prev_speed + (raw_speed - prev_speed) * alpha
+                        if abs(raw_speed) < 1e-6 and abs(speed) < 0.5:
+                            speed = 0.0
+                    else:
+                        speed = raw_speed
+                    self._axis_smoothed[axis.id] = speed
                     is_moving = abs(speed) > 1e-6
                     self._axis_active[axis.id] = is_moving
                     if is_moving:
@@ -1666,9 +1760,9 @@ class UnifiedMapperEngine:
 
                 self._active_axis_ids = active_axes
 
-                dx = self._consume_axis_delta("mouse_x", vel["mouse_x"], dt)
-                dy = self._consume_axis_delta("mouse_y", vel["mouse_y"], dt)
-                wheel_clicks += self._consume_axis_delta("mouse_wheel", vel["mouse_wheel"], dt)
+                dx = self._consume_axis_delta("mouse_x", vel["mouse_x"], dt, direct_delta["mouse_x"])
+                dy = self._consume_axis_delta("mouse_y", vel["mouse_y"], dt, direct_delta["mouse_y"])
+                wheel_clicks += self._consume_axis_delta("mouse_wheel", vel["mouse_wheel"], dt, direct_delta["mouse_wheel"])
 
                 self.backend.move_mouse(dx, dy)
                 if wheel_clicks != 0:
@@ -1695,12 +1789,12 @@ class UnifiedMapperEngine:
 
         return result
 
-    def _consume_axis_delta(self, target: str, velocity: float, dt: float) -> int:
-        if abs(velocity) < 1e-6:
+    def _consume_axis_delta(self, target: str, velocity: float, dt: float, extra_delta: float = 0.0) -> int:
+        if abs(velocity) < 1e-6 and abs(extra_delta) < 1e-6:
             # Decay fractional residue so stopping feels crisp
             self._axis_accum[target] = 0.0
             return 0
-        total = self._axis_accum[target] + velocity * dt
+        total = self._axis_accum[target] + velocity * dt + extra_delta
         whole = int(math.trunc(total))
         self._axis_accum[target] = total - whole
         return whole
