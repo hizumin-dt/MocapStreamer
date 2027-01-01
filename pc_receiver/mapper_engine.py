@@ -1510,6 +1510,7 @@ class UnifiedMapperEngine:
         self._axis_accum: dict[str, float] = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
         self._axis_smoothed: dict[str, float] = {}
         self._axis_prev_val: dict[str, float] = {}
+        self._axis_filtered_val: dict[str, float] = {}
         self._last_tick: Optional[float] = None
         self._active_rule_ids: set[str] = set()
         self._active_axis_ids: set[str] = set()
@@ -1526,6 +1527,7 @@ class UnifiedMapperEngine:
             self._axis_accum = {"mouse_x": 0.0, "mouse_y": 0.0, "mouse_wheel": 0.0}
             self._axis_smoothed.clear()
             self._axis_prev_val.clear()
+            self._axis_filtered_val.clear()
 
     def set_backend(self, backend: InputBackend) -> None:
         with self._lock:
@@ -1664,11 +1666,13 @@ class UnifiedMapperEngine:
                         self._axis_active[axis.id] = False
                         self._axis_smoothed[axis.id] = 0.0
                         self._axis_prev_val.pop(axis.id, None)
+                        self._axis_filtered_val.pop(axis.id, None)
                         continue
                     if not snapshot.is_channel_available(axis.channel):
                         self._axis_active[axis.id] = False
                         self._axis_smoothed[axis.id] = 0.0
                         self._axis_prev_val.pop(axis.id, None)
+                        self._axis_filtered_val.pop(axis.id, None)
                         continue
 
                     gate_ok = True
@@ -1683,9 +1687,25 @@ class UnifiedMapperEngine:
                         self._axis_active[axis.id] = False
                         self._axis_smoothed[axis.id] = 0.0
                         self._axis_prev_val.pop(axis.id, None)
+                        self._axis_filtered_val.pop(axis.id, None)
                         continue
 
-                    cur_val = snapshot.values.get(axis.channel, 0.0)
+                    raw_val = snapshot.values.get(axis.channel, 0.0)
+                    s = max(0.0, min(0.95, axis.smoothing))
+                    if s > 0.0 and dt > 0.0:
+                        prev_filt = self._axis_filtered_val.get(axis.id)
+                        if prev_filt is None:
+                            cur_val = raw_val
+                        else:
+                            # Input-side low-pass cuts high-frequency spikes before rate/derivative calc
+                            in_s = s * (0.75 if axis.axis_mode in ("relative", "hybrid") else 0.65)
+                            in_alpha = 1.0 - math.pow(max(1e-6, in_s), dt * 60.0)
+                            cur_val = prev_filt + (raw_val - prev_filt) * in_alpha
+                        self._axis_filtered_val[axis.id] = cur_val
+                    else:
+                        cur_val = raw_val
+                        self._axis_filtered_val.pop(axis.id, None)
+
                     prev_val = self._axis_prev_val.get(axis.id)
                     self._axis_prev_val[axis.id] = cur_val
 
@@ -1714,13 +1734,19 @@ class UnifiedMapperEngine:
                             dval = cur_val - prev_val
                             if axis.invert:
                                 dval = -dval
-                        if axis.smoothing > 0.0 and dt > 0.0:
-                            # Spread 1:1 delta smoothly across ticks via EMA velocity
+                        if s > 0.0 and dt > 0.0:
+                            # Spread 1:1 delta smoothly across ticks with spike clamp + slew-rate damper
                             target_spd = (dval * axis.sensitivity) / dt
+                            if axis.max_speed > 0.0:
+                                target_spd = max(-axis.max_speed, min(axis.max_speed, target_spd))
                             prev_spd = self._axis_smoothed.get(axis.id, 0.0)
-                            s = max(0.0, min(0.95, axis.smoothing))
                             alpha = 1.0 - math.pow(max(1e-6, s), dt * 60.0)
                             spd = prev_spd + (target_spd - prev_spd) * alpha
+                            max_accel = max(200.0, axis.max_speed) * (18.0 - 12.0 * s)
+                            if abs(target_spd) < 1e-6:
+                                max_accel *= 1.5
+                            max_delta = max_accel * dt
+                            spd = max(prev_spd - max_delta, min(prev_spd + max_delta, spd))
                             if abs(target_spd) < 1e-6 and abs(spd) < 1.0:
                                 spd = 0.0
                             self._axis_smoothed[axis.id] = spd
@@ -1739,14 +1765,19 @@ class UnifiedMapperEngine:
                                 direct_delta[axis.target] += delta_px
                         continue
 
-                    if axis.smoothing > 0.0 and dt > 0.0:
+                    if s > 0.0 and dt > 0.0:
                         prev_speed = self._axis_smoothed.get(axis.id, 0.0)
-                        s = max(0.0, min(0.95, axis.smoothing))
                         # Frame-rate-independent EMA anchored at 60Hz (faster decay on stop to feel crisp)
                         base_alpha = 1.0 - s
                         eff_alpha = min(1.0, base_alpha * 1.4) if abs(raw_speed) < 1e-6 else base_alpha
                         alpha = 1.0 - math.pow(max(1e-6, 1.0 - eff_alpha), dt * 60.0)
                         speed = prev_speed + (raw_speed - prev_speed) * alpha
+                        # Slew-rate limiter suppresses fast-motion wobble and sudden reversals
+                        max_accel = max(200.0, axis.max_speed) * (18.0 - 12.0 * s)
+                        if abs(raw_speed) < 1e-6:
+                            max_accel *= 1.5
+                        max_delta = max_accel * dt
+                        speed = max(prev_speed - max_delta, min(prev_speed + max_delta, speed))
                         if abs(raw_speed) < 1e-6 and abs(speed) < 0.5:
                             speed = 0.0
                     else:

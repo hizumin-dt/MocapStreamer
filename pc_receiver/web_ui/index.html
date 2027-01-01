@@ -701,7 +701,25 @@
       0% { transform: scaleY(0.2); opacity: 0; }
       100% { transform: scaleY(1); opacity: 1; }
     }
-    .item-row.disabled { opacity: 0.44; }
+    .item-row.disabled {
+      opacity: 0.62;
+      background-image: repeating-linear-gradient(
+        -45deg,
+        transparent,
+        transparent 8px,
+        rgba(17, 17, 20, 0.14) 8px,
+        rgba(17, 17, 20, 0.14) 14px
+      );
+      border-style: dashed;
+      border-color: rgba(17, 17, 20, 0.14);
+    }
+    .item-row.disabled:hover {
+      opacity: 0.82;
+    }
+    .item-row.disabled .row-title {
+      text-decoration: line-through;
+      text-decoration-color: rgba(17, 17, 20, 0.35);
+    }
     .item-row.hit {
       border-color: rgba(17, 17, 20, 0.28);
       background: rgba(255, 255, 255, 0.96);

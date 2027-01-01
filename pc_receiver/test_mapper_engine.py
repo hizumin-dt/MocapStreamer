@@ -648,6 +648,114 @@ class TestMapperEngine(unittest.TestCase):
         self.assertGreater(hyb_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=30.0)), now=2.09)["dx"], 0)
         self.assertGreater(hyb_engine.update(build_snapshot(motion_frame=_make_motion_frame(yaw=30.0)), now=2.14)["dx"], 0)
 
+    def test_axis_fast_motion_damper_suppresses_spikes(self) -> None:
+        # 1. Relative mode with smoothing suppresses a single-frame spike and stays within max_speed
+        rel_unsmoothed = UnifiedMapperEngine(
+            MapperProfile(
+                name="Unsmoothed Rel",
+                axis_rules=(
+                    AxisRule(
+                        id="rel_raw",
+                        name="Raw",
+                        channel="face.yaw",
+                        target="mouse_x",
+                        sensitivity=25.0,
+                        max_speed=900.0,
+                        axis_mode="relative",
+                        smoothing=0.0,
+                    ),
+                ),
+            ),
+            DryRunInputBackend(),
+        )
+        rel_damped = UnifiedMapperEngine(
+            MapperProfile(
+                name="Damped Rel",
+                axis_rules=(
+                    AxisRule(
+                        id="rel_damp",
+                        name="Damped",
+                        channel="face.yaw",
+                        target="mouse_x",
+                        sensitivity=25.0,
+                        max_speed=900.0,
+                        axis_mode="relative",
+                        smoothing=0.55,
+                    ),
+                ),
+            ),
+            DryRunInputBackend(),
+        )
+        dt = 1.0 / 60.0
+        # Seed both engines at yaw=0
+        rel_unsmoothed.update(build_snapshot(motion_frame=_make_motion_frame(yaw=0.0)), now=1.0)
+        rel_damped.update(build_snapshot(motion_frame=_make_motion_frame(yaw=0.0)), now=1.0)
+
+        # Fast ramp with alternating +/-4 deg wobble spikes
+        yaws = [5.0, 14.0, 11.0, 22.0, 18.0, 30.0, 25.0, 35.0]
+        raw_jumps: list[int] = []
+        damped_jumps: list[int] = []
+        t = 1.0 + dt
+        prev_raw = 0
+        prev_damp = 0
+        for y in yaws:
+            dx_raw = rel_unsmoothed.update(build_snapshot(motion_frame=_make_motion_frame(yaw=y)), now=t)["dx"]
+            dx_damp = rel_damped.update(build_snapshot(motion_frame=_make_motion_frame(yaw=y)), now=t)["dx"]
+            raw_jumps.append(abs(dx_raw - prev_raw))
+            damped_jumps.append(abs(dx_damp - prev_damp))
+            prev_raw = dx_raw
+            prev_damp = dx_damp
+            t += dt
+
+        self.assertLess(max(damped_jumps), max(raw_jumps))
+        self.assertLessEqual(abs(rel_damped._axis_smoothed["rel_damp"]), 900.0)
+
+        # 2. Rate mode with smoothing dampens sudden back-and-forth spikes while tracking direction
+        rate_unsmoothed = UnifiedMapperEngine(
+            MapperProfile(
+                name="Unsmoothed Rate",
+                axis_rules=(
+                    AxisRule(
+                        id="rate_raw",
+                        name="Raw Rate",
+                        channel="face.yaw",
+                        target="mouse_x",
+                        sensitivity=40.0,
+                        curve=1.0,
+                        max_speed=1000.0,
+                        axis_mode="rate",
+                        smoothing=0.0,
+                    ),
+                ),
+            ),
+            DryRunInputBackend(),
+        )
+        rate_damped = UnifiedMapperEngine(
+            MapperProfile(
+                name="Damped Rate",
+                axis_rules=(
+                    AxisRule(
+                        id="rate_damp",
+                        name="Damped Rate",
+                        channel="face.yaw",
+                        target="mouse_x",
+                        sensitivity=40.0,
+                        curve=1.0,
+                        max_speed=1000.0,
+                        axis_mode="rate",
+                        smoothing=0.55,
+                    ),
+                ),
+            ),
+            DryRunInputBackend(),
+        )
+        rate_unsmoothed.update(build_snapshot(motion_frame=_make_motion_frame(yaw=10.0)), now=2.0)
+        rate_damped.update(build_snapshot(motion_frame=_make_motion_frame(yaw=10.0)), now=2.0)
+        r_raw_spike = rate_unsmoothed.update(build_snapshot(motion_frame=_make_motion_frame(yaw=35.0)), now=2.0 + dt)["dx"]
+        r_damp_spike = rate_damped.update(build_snapshot(motion_frame=_make_motion_frame(yaw=35.0)), now=2.0 + dt)["dx"]
+        self.assertGreater(r_damp_spike, 0)
+        self.assertLess(r_damp_spike, r_raw_spike)
+
 
 class TestMapperAppIntegration(unittest.TestCase):
     def _http_json(self, base_url: str, path: str, method: str = "GET", body: dict | None = None) -> dict:
